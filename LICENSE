@@ -1,0 +1,35 @@
+JobApply Source-Available License
+
+Copyright (c) 2026 Tayon INC. All rights reserved.
+
+This repository and its contents (the "Software") are made publicly visible
+for reference and educational purposes only. The Software is not open source.
+
+You MAY:
+
+  - View and read the source code.
+  - Fork this repository on GitHub, solely as permitted by GitHub's Terms of
+    Service, to view the code or to propose changes back to this repository.
+
+You MAY NOT, without prior written permission from Tayon INC:
+
+  - Use, run, deploy or host the Software, or any part of it, for any purpose,
+    including offering it as a hosted or networked service.
+  - Copy, modify, merge, publish, distribute, sublicense or sell the Software
+    or any derivative work of it, in whole or in part.
+  - Use the names "JobApply", "Tayon" or "Tayon.ai", or any related logos, to
+    identify or promote any product or service.
+
+Any contribution you submit to this repository (for example, a pull request)
+is provided under the same terms, and you grant Tayon INC a perpetual,
+worldwide, royalty-free, irrevocable license to use, modify and distribute it.
+
+To request permission for uses not allowed above, contact support@tayon.ai.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
