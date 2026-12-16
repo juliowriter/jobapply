@@ -1,0 +1,74 @@
+# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+
+# dependencies
+/node_modules
+/.pnp
+.pnp.js
+.yarn/install-state.gz
+
+# testing
+/coverage
+
+# next.js
+/.next/
+/out/
+
+# production
+/build
+
+# misc
+.DS_Store
+*.pem
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# local env files
+.env*.local
+
+# vercel
+.vercel
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
+node_modules/
+vendor/
+bootstrap/cache/
+.next/
+.cache/
+__pycache__/
+storage/
+backups/
+public/uploads/
+public/storage/
+.env*
+!.env.example
+*.key
+*.p12
+credentials*.json
+service-account*.json
+id_rsa*
+*.sql
+*.sql.gz
+*.tar.gz
+*.log
+Thumbs.db
+
+# deploy staging builds
+/.next-staging/
+/.next-previous/
+/.next-failed/
+
+# generated user PDFs (private, never commit)
+/public/resumes/
+/storage/
+*.pdf
+
+# schema baseline/migrations are versioned
+!drizzle/*.sql
+
+# server-local notes (credential/backup paths), written by backup tooling
+/docs/REPO.md
