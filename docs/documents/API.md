@@ -30,7 +30,7 @@ Joins with applications and job_listings for display data. Ordered by `createdAt
 |-----------|------|----------|-------------|
 | `contentHtml` | string | Yes | Updated HTML content (max 500,000 chars; 413 if larger) |
 
-Stored as `buildSafeDocumentHtml(contentHtml, docType)`: body sanitized, `<head>`/CSS regenerated server-side.
+Stored as `buildSafeDocumentHtml(contentHtml, docType)`: body sanitized, `<head>`/CSS regenerated server-side. Clears the outdated PDF. Returns `{ success, matchReport }`.
 
 ---
 
@@ -56,6 +56,20 @@ Rendered with JS disabled and all non-`data:` requests blocked. Errors: 404 (not
 
 ---
 
+## POST `/api/documents/[id]/improve`
+
+**Auth**: requireAuth
+**Credits**: 2 (`improve_document`)
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `instruction` | string | Yes | What to change (3-2,000 chars) |
+| `contentHtml` | string | No | Current editor content, so unsaved edits are included |
+
+**Response**: `{ id, version }` of the new version.
+
+---
+
 ## GET `/api/documents/[id]/pdf`
 
 **Auth**: requireAuth (owner only)
@@ -67,16 +81,17 @@ Streams the stored PDF (`Content-Type: application/pdf`, `inline`, `Cache-Contro
 ## POST `/api/documents/generate`
 
 **Auth**: requireAuth
-**Credits**: 2 per resume, 2 per cover letter
+**Credits**: 5 per resume, 3 per cover letter (`credit_rates`)
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `jobListingId` | int | Yes | Target job |
 | `docType` | string | Yes | `resume` or `cover_letter` |
-| `customInstructions` | string | No | Additional prompt instructions |
+| `customInstructions` | string | No | Additional prompt instructions (max 5,000) |
+| `timeZone` | string | No | Browser time zone, for the letter's date |
 
 **Response**: `{ id, version }`
 
-Validates input and job ownership (404 for other users' listings) before charging. Creates application if needed. Model: `claude-sonnet-5-5` with server-side refusal fallback. Refunds credits on any failure after charging.
+Validates input and job ownership (404 for other users' listings) before charging. Creates application if needed. Model: `MODELS.documents` in `src/lib/ai.ts`. Refunds credits on any failure after charging.
 
-**Errors**: 400 (invalid body/docType), 402 (insufficient credits), 403 (blocked), 404 (job not found), 502 (refusal / truncated / empty output), 503 (AI busy), 500 (other) — messages note when credits were refunded.
+**Errors**: 400 (invalid body/docType), 402 (insufficient credits), 403 (blocked), 404 (job not found), 422 (refusal / unusable output / failed truth check), 503 (AI busy), 500 (other) — messages note when credits were refunded.

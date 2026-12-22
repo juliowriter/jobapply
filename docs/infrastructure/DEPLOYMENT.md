@@ -97,8 +97,8 @@ nginx -t && systemctl reload nginx
 | Variable | Purpose |
 |----------|---------|
 | `JWT_SECRET` | JWT signing key — **required**, min 32 chars (app refuses tokens without it) |
-| `CLAUDE_API_KEY` | Claude API for document generation (`claude-sonnet-5-5`) |
-| `OPENAI_API_KEY` | gpt-6-luna for AI Judge, job import extraction, resume import |
+| `CLAUDE_API_KEY` | Claude API: documents, resume import, job import |
+| `OPENAI_API_KEY` | gpt-6-luna for the AI Judge |
 | `JSEARCH_API_KEY` | RapidAPI JSearch |
 | `STRIPE_SECRET_KEY` | Stripe payments |
 | `STRIPE_WEBHOOK_SECRET` | Stripe webhook signature verification |

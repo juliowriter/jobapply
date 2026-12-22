@@ -18,7 +18,7 @@ Applied during job insertion. Checks if the job matches the user's location and 
 
 ### `isUSApplicable(location)`
 
-Used by Remotive and WWR to filter non-US jobs. Checks 8 US patterns (United States, USA, US, Anywhere, Worldwide, North America, Americas, Global) vs 18 non-US patterns (UK, Europe, EMEA, APAC, etc.). Unknown locations default to **included** (benefit of the doubt).
+Used by Himalayas and WWR to filter non-US jobs. Checks 8 US patterns (United States, USA, US, Anywhere, Worldwide, North America, Americas, Global) vs 18 non-US patterns (UK, Europe, EMEA, APAC, etc.). Unknown locations default to **included** (benefit of the doubt).
 
 ---
 
@@ -69,7 +69,7 @@ Assigns a 0-100 match score based on the user's profile. Jobs scoring < 20 are a
 
 **File**: `src/services/job-search/ai-judge.ts`
 
-Uses OpenAI gpt-6-luna (temperature 0.3, 90s request timeout) to evaluate jobs that passed scoring.
+Uses `MODELS.judge` (gpt-6-luna, JSON schema output) to evaluate jobs that passed scoring. Never touches manual jobs or jobs with an application.
 
 ### `evaluateWithAI(userId)`
 
@@ -79,10 +79,10 @@ Uses OpenAI gpt-6-luna (temperature 0.3, 90s request timeout) to evaluate jobs t
    - User's job titles, skills, experience level
    - Config-specific `aiInstructions`
    - User's dismissal history (50 most recent, deduplicated) for learning
-4. Processes in batches of 5 jobs
+4. Processes batches of 5 jobs, 3 at a time, with up to 6,000 characters per job (start and end of long postings)
 5. Model output is untrusted: `normalizeVerdict()` coerces `id` to a number, treats only `relevant === true` / `"true"` as approved, clamps `score` to 0-100 (default 50/0), caps `reason`
 6. Updates are scoped to the batch job's id **and** the user (`WHERE id = ? AND user_id = ?`)
-7. Returns `{evaluated, approved, rejected}` counts
+7. Returns the job IDs that were approved, rejected and left pending
 
 ### Evaluation Criteria
 
@@ -106,8 +106,15 @@ The AI evaluates each job against 7 criteria:
 
 ### Fail-Safe
 
-Jobs that have no AI verdict (e.g., API error) are **hidden by default**. This prevents unvetted jobs from appearing in the user's feed.
+A failed or partial batch is retried once. Jobs still without a verdict are **hidden** with `[AI-pending]`, not charged, and judged again on the next search. This prevents unvetted jobs from appearing in the user's feed.
 
 ### Auto-Learn
 
 Users can dismiss jobs with a reason (stored in `dismissReason` column on `job_listings`). The 50 most recent dismissal reasons are aggregated and injected into the AI Judge prompt, teaching it the user's preferences over time.
+
+---
+
+## Pre-Insert Rules
+
+- `locationMatches()` (`location-filter.ts`): same state, or same city when a state is missing. Whole words only, so "CA" doesn't match "Chicago"
+- `isBelowMinSalary()` (`job-rules.ts`): rejects only when the stated pay (yearly equivalent) is below the config's minimum. Jobs without pay are kept

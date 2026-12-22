@@ -7,7 +7,7 @@ How authentication works across the application: JWT tokens, cookie management, 
 ## JWT Token Flow
 
 1. User logs in (or verifies their email) → server creates JWT via `createToken(userId, tokenVersion)` using `jsonwebtoken`; payload `{ userId, tv }`
-2. Token set as HttpOnly cookie `jobapply_token` (Secure, SameSite=Strict, 7-day expiry) via `await setAuthCookie()`
+2. Token set as HttpOnly cookie `jobapply_token` (Secure, SameSite=Lax, 7-day expiry) via `await setAuthCookie()`
 3. Every request includes cookie automatically
 4. API routes call `await requireAuth(req)` → verifies signature → loads `users.token_version` → 401 if the user no longer exists or `tv` doesn't match (revoked session)
 5. Admin routes call `await requireAdmin(req)` → `requireAuth()` + DB check for `isAdmin` flag → 403 if not admin

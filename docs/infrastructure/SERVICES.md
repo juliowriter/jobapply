@@ -8,7 +8,7 @@ All third-party service integrations. Reference when debugging API issues, updat
 
 **Purpose**: Resume and cover letter generation
 **SDK**: `@anthropic-ai/sdk` 1.5.0 (pinned)
-**Model**: `claude-sonnet-5-5` (Claude Sonnet 4 / `claude-sonnet-4-20250514` was retired 2026-06-15 — generation was broken until 2026-11)
+**Models**: `claude-sonnet-5-6` (documents, resume import) and `claude-haiku-5-5` (job import), set in `src/lib/ai.ts`. Each call logs tokens and approximate cost
 **Env**: `CLAUDE_API_KEY`
 **Used in**: `src/app/api/documents/generate/route.ts`
 
@@ -20,7 +20,7 @@ Call: `client.beta.messages.create` with `betas: ["server-side-fallback-2026-07-
 
 **Purpose**: Job evaluation (AI Judge) + job metadata extraction (URL/file import) + resume parsing
 **Integration**: Raw `fetch()` — no SDK
-**Model**: gpt-6-luna (temperature 0.3 for AI Judge)
+**Model**: gpt-6-luna (AI Judge only, temperature 0.3, JSON schema output)
 **Env**: `OPENAI_API_KEY` (per-app "JobApply" project key; the shared legacy user key is being revoked)
 **Timeouts**: `AbortSignal.timeout` — 90s AI Judge and resume parsing, 60s per job-import call
 **Request rules (gpt-6-luna)**: always send `reasoning_effort: "none"` (otherwise temperature ≠ 1 returns 400) and use `max_completion_tokens` (`max_tokens` returns 400)

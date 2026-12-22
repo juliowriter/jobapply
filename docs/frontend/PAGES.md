@@ -56,7 +56,7 @@ All 25 pages with route paths, auth requirements, and key features.
 
 ## Source Names Hidden
 
-Internal API source names (jsearch, remotive, weworkremotely) are hidden from all user-facing UI. Publisher names (Indeed, LinkedIn, etc.) shown instead. Admin pages (Credentials) still show source names.
+Internal API source names (jsearch, weworkremotely) are hidden from all user-facing UI. Himalayas and stored Remotive jobs show a "via ..." link, as their terms require (`SourceCredit`). Publisher names (Indeed, LinkedIn, etc.) shown instead. Admin pages (Credentials) still show source names.
 
 ---
 

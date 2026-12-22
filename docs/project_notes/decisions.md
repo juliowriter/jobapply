@@ -4,7 +4,29 @@ Log of key design decisions and their rationale. Add new entries at the top.
 
 ---
 
-## 2026-11 — Claude Sonnet 5.5 for Documents
+## 2026-12 — One AI Client, Model per Task
+
+All AI calls go through `src/lib/ai.ts` (`MODELS`). Documents and resume import use Claude Sonnet 5.6 (same price as 5.5; errors there reach every later document). Job import uses Haiku 5.5.
+
+The **AI Judge stays on gpt-6-luna**. On 60 stored jobs with the same prompt, luna approved 22 of 22 jobs the user had applied to; Haiku 5.5 approved 19-20. Haiku filtered better (10-13 of 18 user-hidden jobs let through, against 14), at the same cost. Hiding a wanted job is the worse error. Small sample from one user: repeat the test before changing models.
+
+## 2026-12 — The Server Renders Documents, the AI Writes Text
+
+Claude returns JSON and the server fills in every checkable fact from the database, so an invented employer or date is impossible. Invented numbers fail the generation with a refund.
+
+## 2026-12 — Charge Only for AI-Approved New Jobs
+
+Searches used to charge for "new" jobs that included known ones (mysql2 `FOUND_ROWS`) and jobs the judge then hid. The tiers are unchanged but now count only this run's approved jobs.
+
+## 2026-12 — Himalayas Replaces Remotive
+
+Remotive's feed had 13 jobs and its terms forbid showing jobs to collect signups. Himalayas allows commercial apps with a visible source link, so its name is the one exception to hiding source names (plus stored Remotive jobs). Its terms don't mention AI processing of listings.
+
+## 2026-12 — Login Cookie SameSite=Lax
+
+With `Strict`, returning from Stripe or an email link landed on the login page. Lax still blocks cross-site POSTs, and GET routes change nothing important. The admin impersonation cookies stay Strict.
+
+## 2026-11 — Claude Sonnet 5.5 for Documents (superseded 2026-12)
 
 `claude-sonnet-4-20250514` was retired on 2026-06-15, silently breaking resume/cover-letter generation. Replaced with `claude-sonnet-5-5` (successor of the Sonnet line, cheaper than Opus) with server-side refusal fallback enabled. Rationale: same tier/cost profile the product was designed around; quality is sufficient for resumes and cover letters.
 
@@ -74,4 +96,4 @@ AI-generated documents replace em-dashes (`—`) with commas to reduce AI-writin
 
 ## 2026-01 — Three Job Sources
 
-After evaluating 6+ sources, settled on JSearch (RapidAPI), Remotive, and WeWorkRemotely. Removed: HN (old posts), Adzuna (aggregator, no publisher filtering), Craigslist (unreliable, low quality).
+After evaluating 6+ sources, settled on JSearch (RapidAPI), Remotive (replaced by Himalayas in 2026-12), and WeWorkRemotely. Removed: HN (old posts), Adzuna (aggregator, no publisher filtering), Craigslist (unreliable, low quality).

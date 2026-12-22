@@ -41,7 +41,7 @@ Three modes:
 ```json
 { "url": "https://example.com/job" }
 ```
-Fetches page → gpt-6-luna extracts metadata + description → creates listing.
+Fetches page → one `MODELS.jobImport` call extracts all fields and the description → creates listing.
 
 The URL must pass `assertPublicHttpUrl()` (`src/lib/safe-url.ts`): http(s) only, ports 80/443/8080/8443, no credentials, no localhost/`.local`/`.internal`, and every resolved IP must be public (loopback, private, link-local/metadata, CGNAT, etc. blocked, IPv4 and IPv6). Redirects are followed manually and re-checked per hop; the Puppeteer fallback aborts any request that fails the guard (this also blocks `file://`). Rejected URLs → 400 "That URL can't be imported...". AI-extracted enum/salary/skills fields are allow-listed before insert. nginx allows 240s on `POST /api/jobs`.
 

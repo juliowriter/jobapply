@@ -4,7 +4,7 @@ Live at `https://jobapply.tayon.ai`
 
 ## Tech Stack
 
-Next.js 16.4 (App Router, Turbopack), TypeScript, React 19, Tailwind CSS + shadcn/ui, MariaDB via Drizzle ORM, bcrypt + JWT auth, Stripe payments, Claude API (`claude-sonnet-5-5`, documents) + OpenAI gpt-6-luna (AI Judge, job/resume import), Puppeteer/Chromium PDF generation, zod validation, vitest, PM2 + nginx (behind Cloudflare) on CentOS 9.
+Next.js 16.4 (App Router, Turbopack), TypeScript, React 19, Tailwind CSS + shadcn/ui, MariaDB via Drizzle ORM, bcrypt + JWT auth, Stripe payments, Claude API (Sonnet 5.6: documents, resume import; Haiku 5.5: job import) + OpenAI gpt-6-luna (AI Judge), all via `src/lib/ai.ts`, Puppeteer/Chromium PDF generation, zod validation, vitest, PM2 + nginx (behind Cloudflare) on CentOS 9.
 
 ## Build & Deploy
 
@@ -28,7 +28,7 @@ Navigate `docs/` for detailed context before executing tasks.
 | Category | Path | Covers |
 |----------|------|--------|
 | Authentication | `docs/authentication/` | JWT tokens, cookies, proxy, session revocation, email verification, rate limits, admin roles, impersonation, account blocking |
-| Database | `docs/database/` | All 20 tables (schema, columns, indexes), connection config, baseline/drizzle-kit, MariaDB gotchas |
+| Database | `docs/database/` | All 21 tables (schema, columns, indexes), connection config, baseline/drizzle-kit, MariaDB gotchas |
 | Job Search | `docs/job-search/` | 3-source pipeline, 4-layer filtering (location, hard rules, scorer, AI Judge), search API |
 | Documents | `docs/documents/` | Resume/cover letter generation (Claude API), PDF export (Puppeteer), versioning |
 | Applications | `docs/applications/` | 12-status tracking pipeline, timeline events, auto-creation |
@@ -57,6 +57,8 @@ Navigate `docs/` for detailed context before executing tasks.
 - **MariaDB JSON**: Drizzle returns JSON columns as strings. Use `parseJson()` from `src/lib/json-parse.ts`
 - **MariaDB booleans**: Returned as `0`/`1` numbers. Use truthy checks (`if (val)`) not `=== true`
 - **No Set spread**: Use `Array.from(set)` instead of `[...set]` (no `--downlevelIteration`)
+- **affectedRows**: counts *changed* rows, not matched ones (`-FOUND_ROWS` in `src/lib/db.ts`); search billing relies on it
+- **JSearch quota**: 200 requests/month for the whole site, max 4 per search; don't test against it casually
 - **Data truncation**: description/descriptionHtml truncated to 60K chars before DB insert
 - **Large text columns**: `job_listings.description`/`description_html` and `generated_documents.content_html`/`content_text` are MEDIUMTEXT (TEXT is 65,535 *bytes*)
 - **Async auth**: `const auth = await requireAuth(req)` (checks `users.token_version` for revoked sessions); cookie helpers in `src/lib/auth.ts` (`setAuthCookie`, `getCurrentUser`, ...) are async

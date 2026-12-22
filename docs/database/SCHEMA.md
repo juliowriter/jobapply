@@ -25,6 +25,7 @@ Primary user accounts table. Stores credentials, profile info, credit balance, a
 | `githubUrl` | varchar(500) | | |
 | `portfolioUrl` | varchar(500) | | |
 | `professionalSummary` | text | | Profile summary |
+| `writingSample` | text | | Optional text by the user; sets the tone of cover letters |
 | `currentTitle` | varchar(200) | | Current job title |
 | `yearsExperience` | int | | Years of experience |
 | `willingToRelocate` | boolean | default true | |
@@ -158,7 +159,7 @@ User-defined job search parameters. Each user can have multiple configs.
 | `minSalary` | int | | |
 | `maxSalary` | int | | |
 | `salaryCurrency` | varchar(3) | default "USD" | |
-| `sources` | json | | `{remotive: bool, jsearch: bool, weworkremotely: bool}` |
+| `sources` | json | | `{himalayas: bool, jsearch: bool, weworkremotely: bool}` (older rows: `remotive`) |
 | `excludeClearanceJobs` | boolean | default true | |
 | `aiInstructions` | text | | Custom AI Judge instructions per config |
 | `searchFrequencyHours` | int | default 12 | |
@@ -178,7 +179,7 @@ Discovered jobs, scoped per user. Deduplication via unique constraint on (userId
 |--------|------|-------------|-------------|
 | `id` | int | PK, autoincrement | |
 | `userId` | int | FK → users.id | |
-| `source` | varchar(50) | NOT NULL | `jsearch\|remotive\|weworkremotely\|manual` |
+| `source` | varchar(50) | NOT NULL | `jsearch\|himalayas\|weworkremotely\|manual` (older: `remotive`, `hackernews`) |
 | `sourceId` | varchar(500) | NOT NULL | External job ID |
 | `sourceUrl` | varchar(2000) | NOT NULL | Apply URL |
 | `title` | varchar(500) | NOT NULL | |
@@ -279,9 +280,10 @@ AI-generated resumes, cover letters, and interview prep.
 | `docType` | enum | NOT NULL | `resume\|cover_letter\|interview_prep` |
 | `contentHtml` | mediumtext | NOT NULL | Full HTML document (sanitized body + server CSS) |
 | `contentText` | mediumtext | | Sanitized body HTML from the model |
+| `matchReport` | json | | `{keywords: string[]}` from the job posting |
 | `pdfPath` | varchar(500) | | PDF file name in `storage/resumes/` (legacy rows: `/resumes/<file>.pdf`; both resolve by basename) |
 | `promptUsed` | text | | Full AI prompt |
-| `modelUsed` | varchar(100) | | e.g., `claude-sonnet-5-5` (older rows: `claude-sonnet-4-20250514`) |
+| `modelUsed` | varchar(100) | | e.g., `claude-sonnet-5-6` (older rows: `claude-sonnet-4-20250514`) |
 | `tokensUsed` | int | | |
 | `version` | int | default 1 | Incremented per regeneration |
 | `isActive` | boolean | default true | Only latest version is active |
@@ -344,7 +346,7 @@ Configurable cost per action (admin-editable).
 
 ### `search_credit_tiers`
 
-Graduated search costs based on number of new jobs found.
+Graduated search costs based on the number of new AI-approved jobs.
 
 | Column | Type | Constraints | Description |
 |--------|------|-------------|-------------|
@@ -430,3 +432,15 @@ Canonical job title mapping for autocomplete suggestions.
 | `title` | varchar(300) | NOT NULL | Individual title variant |
 
 **Indexes**: `idx_jtg_title(title) UNIQUE`, `idx_jtg_group(groupName)`
+
+---
+
+### `source_cache`
+
+Shared cache for job source responses and API quota state. Expired rows are deleted on write.
+
+| Column | Type | Notes |
+|--------|------|-------|
+| `cacheKey` | char(64) | PK, SHA-256 of the request or name |
+| `payload` | mediumtext | JSON |
+| `expiresAt` | timestamp | Indexed |

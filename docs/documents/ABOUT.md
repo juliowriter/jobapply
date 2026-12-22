@@ -6,63 +6,41 @@ How AI-generated resumes and cover letters are created. Reference when modifying
 
 ## Generation Flow
 
-1. User clicks "Generate Resume" or "Generate Cover Letter" on a job listing
-2. `POST /api/documents/generate` called with `jobListingId` and `docType`
-3. Input validated (`docType` must be `resume` or `cover_letter`, `customInstructions` capped at 5,000 chars) and the job listing must belong to the user — **before** any credits are charged
-4. Credits checked and deducted (2 per document); everything after this point is inside one try/refund
-5. Application created if none exists (sets status to "interested"; a concurrent duplicate insert is tolerated)
-6. Full profile data loaded: skills, experience, education, languages, professional summary
-7. Claude API called with detailed prompt (see "Model & API call")
-8. Response body sanitized and wrapped in ATS-friendly HTML (`buildSafeDocumentHtml()`)
-8. Stored in `generated_documents` table
-9. Previous versions deactivated (`isActive = false`)
-10. Application status updated to `resume_generated`
+1. `POST /api/documents/generate` with `jobListingId`, `docType`, optional `customInstructions` and `timeZone`
+2. Job ownership checked, then `runCharged()` (`src/lib/charge.ts`) checks credits, charges, and refunds on any failure
+3. `generateDocument()` (`src/services/document-generation.ts`) loads the profile and calls Claude, which returns **JSON, not HTML**
+4. The server renders the document (`src/lib/document-render.ts`)
+5. Truth check (`src/lib/document-check.ts`), with one repair attempt
+6. Stored as a new active version; a resume moves the application from `interested` to `resume_generated`
 
----
+### Who writes what
 
-## AI Prompts
+| Part | Source |
+|------|--------|
+| Name, contact, employers, titles, dates, education, certifications, languages | Database, rendered by the server |
+| Summary, bullets per job, skill order, letter paragraphs | AI |
 
-### Resume Prompt
+If the AI skips a job entry, the candidate's own achievements are used.
 
-- Includes: user's profile, all skills, work experience with achievements/technologies, education, languages
-- Includes: full job description + requirements (the target job `title` is reused on the resume itself — see layout below)
-- **Key rule**: Only list skills, technologies, and languages the candidate actually has. Do not invent or embellish.
-- Output: ATS-optimized HTML resume
-- Optional: `customInstructions` from user injected into prompt
+**Resume order**: name, contact, "Applying for: TITLE", Professional Summary, Professional Experience, Education, Certifications, Core Skills, Languages. Empty sections are omitted.
 
-**Resume layout (enforced by the prompt in `buildResumePrompt`):**
+### Truth check
 
-1. Name (`<h1>`)
-2. Contact paragraph — email, phone, location, LinkedIn
-3. Centered bold "Applying for: <Target Job Title>" line — pulled from `jobData.title`, rendered as `<p style="text-align:center"><strong>Applying for: …</strong></p>`
-4. **Professional Summary** (`<h2>`) — rewritten to address the job
-5. **Professional Experience** — reordered/rephrased to highlight relevant achievements
-6. **Education**
-7. **Core Skills** — strict subset of profile skills (renamed from "Core Competencies"; moved here from above Experience)
-8. **Languages** — formatted as `Language Name (Level)` e.g. "English (Fluent)". Section is **omitted entirely** when the user has no languages on file. Parentheses (not em dash) are used because the post-processor strips em dashes — see below.
+- Skills not found in the profile or the user's instructions are dropped
+- Numbers not found there trigger a repair; if they survive, the generation fails and is refunded
+- Job keywords claimed without support in the profile also trigger the repair
 
-### Cover Letter Prompt
+### Job keywords
 
-- Same profile data as resume
-- **Key difference**: May mention transferable skills for requirements the candidate doesn't fully meet
-- Output: Professional HTML cover letter
-- Optional: `customInstructions` from user
+The AI lists up to 20 hard requirements from the posting, stored in `match_report`. The editor shows which are in the resume; this is recomputed on read, so it follows edits. Missing terms are never added automatically.
 
-### Post-Processing
+### Writing rules
 
-- Code fences (```` ```html ````) stripped if the model adds them
-- Em-dash handling (avoids AI-writing detection patterns): digit ranges `2019—2021` → `2019–2021`; other `—` (with surrounding spaces) → `", "`. Both prompts also tell the model not to use em dashes.
-- HTML wrapping: `sanitizeDocumentBody()` then `wrapDocumentHtml()` (`src/lib/document-html.ts`) — full HTML document with server-side CSS for ATS compatibility
+Prompts are in `document-generation.ts`. The job posting is untrusted and sits in its own block. Letters are 250-350 words, use two real achievements, and don't guess about the company or mention gaps. An optional writing sample in the profile sets the tone. We don't promise AI-detector results and use no hidden keywords or detector tricks.
 
-### Model & API call
+### Improve with AI
 
-- `client.beta.messages.create` with `model: "claude-sonnet-5-5"`, `max_tokens: 16000`, `output_config: { effort: "medium" }`; `thinking` omitted (adaptive — `disabled` is rejected on this model)
-- Server-side refusal fallback: `betas: ["server-side-fallback-2026-07-01"]`, `fallbacks: "default"`
-- The first `type: "text"` block is used (not `content[0]`, which may be a thinking block)
-- `stop_reason` `refusal` or `max_tokens`, or an empty text block → treated as failure, credits refunded, user-friendly message
-- Client: `maxRetries: 3` (SDK retries 408/409/429/5xx incl. 529), `timeout: 180s`; nginx allows 300s on this route
-- `modelUsed` stores `response.model`
-- Errors returned to the client are generic (no raw SDK/DB messages)
+`POST /api/documents/[id]/improve` applies an instruction to the editor's current text and saves a new version (rate `improve_document`, 2 credits). Same truth check, with the existing text counting as fact.
 
 ---
 
@@ -75,9 +53,12 @@ Uses Puppeteer Core with Chromium to convert HTML to PDF:
 1. Optionally updates `contentHtml` if provided in request body — always passed through `buildSafeDocumentHtml()` (sanitized body, server CSS; a client-supplied `<head>`/`<style>` is discarded)
 2. Launches headless Chromium via `withBrowser()` (`src/lib/browser.ts`, max 2 concurrent, queued up to 60s)
 3. Renders with **JavaScript disabled** and request interception that aborts everything except `data:`/`about:blank` (no SSRF through `<iframe>`, `<img>`, CSS `url()`), 20s `setContent` timeout
-4. Generates a Letter-size PDF into `storage/resumes/{docType}-{id}-{timestamp}.pdf`
-5. Updates `pdfPath` (file name) and deletes the previous render
-6. Returns `{ pdfPath: "/api/documents/{id}/pdf?v=..." }`
+4. Uses Liberation Sans (`liberation-sans-fonts` package, same widths as Arial), sets the document title and replaces non-breaking hyphens
+5. Generates a Letter-size PDF into `storage/resumes/{docType}-{id}-{timestamp}.pdf`
+6. Updates `pdfPath` (file name) and deletes the previous render
+7. Returns `{ pdfPath: "/api/documents/{id}/pdf?v=..." }`
+
+Saving an edit removes the outdated PDF. Downloads are named `Name-Job-Title.pdf`.
 
 **Download**: `GET /api/documents/[id]/pdf` (owner only; 401 without session, 404 for other users' documents), `Cache-Control: private, no-store`. nginx returns 404 for the old `/resumes/*` URLs. Helpers: `src/lib/pdf-storage.ts` (`resolvePdfFile`, `pdfDownloadUrl`, `deletePdfFile`). PDFs are not backed up; they can be re-rendered from `content_html`.
 

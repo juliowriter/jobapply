@@ -20,8 +20,8 @@ Searches are **on-demand only** (no cron/scheduler). Users click "Run Search" on
    - Layer 0: Location/work type filter (`matchesSearchPreferences()`)
    - Layer 1: Hard filters (clearance keywords, description length)
    - Layer 2: Keyword scorer (0-100, auto-hides < 20)
-   - Layer 3: AI Judge (OpenAI gpt-6-luna evaluation)
-6. **Credit charge**: Tiered cost based on new jobs found (0-5 credits); result checked, partial charge if the balance dropped meanwhile
+   - Layer 3: AI Judge (`MODELS.judge` in `src/lib/ai.ts`)
+6. **Credit charge**: Tiered cost based on **new jobs the AI approved in this run** (0-5 credits). Known jobs, rejected jobs and jobs without a verdict are free; result checked, partial charge if the balance dropped meanwhile
 7. **Status update**: Write result to `searchStatus`/`searchResult` on search config (before the email; a `finally` block always releases `running`)
 8. **Email notification**: Send results summary to user
 
@@ -30,9 +30,9 @@ Searches are **on-demand only** (no cron/scheduler). Users click "Run Search" on
 | Constant | Value | Location |
 |----------|-------|----------|
 | `MAX_RESULTS_PER_SOURCE` | 100 | `src/services/job-search/index.ts` |
-| `MAX_AGE_DAYS` | 15 (all sources) | `src/services/job-search/index.ts` |
+| `MAX_AGE_DAYS` | 15 (JSearch), 45 (Himalayas, WWR) | `src/services/job-search/index.ts` |
 | Per-source fetch timeout | 30s | each source file |
-| JSearch pacing | 1s between requests, 429/5xx backoff | `sources/jsearch.ts` |
+| JSearch budget | 4 requests per search, 200 per month site-wide | `sources/jsearch.ts`, `quota.ts` |
 
 ---
 
@@ -64,13 +64,24 @@ The `/api/jobs/search/status` endpoint supports polling with per-source progress
 
 ## Deduplication
 
+`jobContentKey()` (`job-rules.ts`) treats the same title and company as one job across sources and reposted IDs (last 60 days). On-site jobs also compare the location.
+
+"New" means `affectedRows === 1` on the upsert. That is only true because the pool runs with `-FOUND_ROWS` (`src/lib/db.ts`); with mysql2's default an unchanged duplicate also returns 1.
+
 Jobs are deduplicated via unique constraint `(userId, source, sourceId)`. Re-discovered jobs update existing records via `onDuplicateKeyUpdate` (updates title, company, location, salary, etc. but preserves user-set fields like `isHidden`).
+
+---
+
+## Failures
+
+- A source that fails is recorded as `failed` in `search_runs` and the result carries a `notice` for the user
+- If every source fails the search itself is `failed`, with a message, and nothing is charged
 
 ---
 
 ## Email Notification
 
 After search completes, an email is sent via Rexset API with:
-- Number of new jobs found
+- Number of new jobs added to the list
 - Credits charged
 - Link to view results at `/dashboard/jobs`

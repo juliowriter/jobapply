@@ -20,7 +20,7 @@ Costs are configurable via `credit_rates` table (admin-editable at `/dashboard/a
 
 ### Search Credit Tiers
 
-Cost varies based on number of **new** jobs found:
+Cost varies based on the number of **new jobs the AI approved** in this run:
 
 | New Jobs | Cost |
 |----------|------|

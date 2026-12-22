@@ -157,10 +157,22 @@ Human/spoken languages with proficiency level. Surfaced as the final section on 
 | `minSalary` | int | No | |
 | `maxSalary` | int | No | |
 | `salaryCurrency` | string | No | `USD` |
-| `sources` | object | No | `{remotive: true, jsearch: true, weworkremotely: true}` |
+| `sources` | object | No | `{himalayas: true, jsearch: true, weworkremotely: true}` |
 | `excludeClearanceJobs` | boolean | No | `true` |
 | `aiInstructions` | string | No | |
 | `searchFrequencyHours` | int | No | `12` |
 
 ### GET/PUT/DELETE `/api/search-configs/[id]`
 **Auth**: requireAuth. PUT accepts same fields as POST.
+
+---
+
+## `/api/certifications`
+
+**Auth**: requireAuth
+
+- `GET`: the user's certifications, newest first
+- `POST`: `name` (required), `issuingOrg`, `issueDate`, `expiryDate`, `credentialUrl`
+- `DELETE /api/certifications/[id]`
+
+They appear in generated resumes and are filled in by the resume import. `PUT /api/profile` also accepts `writingSample` (max 5,000 chars), used for the tone of cover letters.

@@ -12,21 +12,25 @@ Integration details for each job source. Reference when debugging source-specifi
 
 ### Query Strategy
 
-- Generates queries from user's `jobTitles[]` (deduplicates, removes seniority prefixes, caps at 10 unique)
-- Searches each title x location combination
-- Includes empty location query for remote/national coverage
-- `date_posted` parameter based on `lastSearchedAt`: month (first search), week (recent), 3days (very recent)
-- `num_pages`: 5
-- Rate limit: 1s between requests; `fetchWithBackoff()` retries 429/5xx up to 3 times (honors `Retry-After`, else 2s/4s/8s); after 3 consecutive rate-limited queries the run stops early
-- 30s timeout per request
+The free plan allows **200 requests a month for the whole site**, and every page is one request.
+
+- At most `MAX_REQUESTS_PER_SEARCH` (4) requests per search, one page each. `planQueries()` picks title x place pairs and rotates through the user's titles day by day
+- One title per request. Joining titles with `OR` was tested in 2026-12: many combinations return nothing
+- Remote queries need the word "remote" in the text; `remote_jobs_only` alone is ignored by the API
+- `date_posted` is always `week`, so repeated searches share the cache
+- Responses are cached for 24h in `source_cache`, shared by all users (`src/lib/source-cache.ts`)
+- **Quota guard** (`src/services/job-search/quota.ts`): the `x-ratelimit-requests-*` headers are stored after each call. When spending runs more than 40 requests ahead of an even monthly pace, JSearch pauses (`SourcePausedError`), the other sources still run, and the user sees a notice
+- 30s timeout, one retry on 429/5xx. If every request fails the source is recorded as `failed`
 
 ### Publisher Filtering
 
-Two layers:
-1. **Server-side**: `exclude_job_publishers` API parameter removes low-quality aggregators
-2. **Client-side**: `TRUSTED_PUBLISHERS` whitelist (Indeed, Glassdoor, ZipRecruiter, LinkedIn, Monster, etc.)
+`onlyOnExcludedSites()` drops jobs listed only on low-quality aggregators (`EXCLUDED_PUBLISHERS`). This is done on our side because the API's `exclude_job_publishers` removes results after the request is counted.
 
-**Excluded publishers** (14): Trabajo.org, Jobilize, Lensa, Talentify, Learn4Good, BeBee, Adzuna, Snagajob, Jooble, CareerBuilder, Dice, SimplyHired, Talent.com, PostJobFree
+### Parsing
+
+- Work type: the API only says remote or not; `detectWorkType()` finds hybrid roles in the text
+- Employment type: both `["FULLTIME"]` and `"Full-time"` are accepted
+- Seniority: whole words only ("contractor" is not "cto")
 
 ### Description Handling
 
@@ -57,24 +61,19 @@ Extracted from title keywords: staff, principal, lead, senior, junior, director,
 
 ---
 
-## Remotive
+## Himalayas
 
-**File**: `src/services/job-search/sources/remotive.ts`
-**API**: `https://remotive.com/api/remote-jobs`
-**Auth**: None (public API)
+**File**: `src/services/job-search/sources/himalayas.ts`
+**API**: `https://himalayas.app/jobs/api/search` (no key; `q`, `country=US`, `sort=recent`, 20 per page)
 
-### Query Strategy
+- Runs only when the user accepts remote work. Up to 6 titles per search, rotated daily; responses cached for 6h
+- Replaced Remotive (2026-12) and inherits its on/off setting in existing search configs
 
-- Extracts search terms from job titles (removes stop words, caps at 5 unique terms)
-- Queries Remotive API with each term + limit parameter (30s timeout)
-- All results are **remote** and **full-time** by default
-
-### Filtering
-
-- US-applicable only (via `isUSApplicable()` location filter)
-- Excluded keywords filter
-- Hard filters (clearance, description length)
-- Salary extraction from salary string (if present)
+**Terms (himalayas.app/terms, section 113) that the code must keep to:**
+- `applicationLink` is used unchanged
+- a visible "via Himalayas" link (`src/components/source-credit.tsx`)
+- expired jobs are removed: `removeExpiredJobs()` at each search, and the job list hides expired listings. Jobs with an application stay as the user's record
+- jobs are not passed on to third parties (no feeds, no JobPosting structured data)
 
 ---
 
@@ -105,8 +104,8 @@ Extracted from title keywords: staff, principal, lead, senior, junior, director,
 
 ## Removed Sources
 
-HN, Adzuna and Craigslist were removed; the leftover `sources/craigslist.ts` file was deleted in 2026-11.
+Remotive was removed in 2026-12 (13 jobs in total, and its terms forbid showing jobs to collect signups); stored Remotive jobs keep a "via Remotive" link. HN, Adzuna and Craigslist were removed earlier; the leftover `sources/craigslist.ts` file was deleted in 2026-11.
 
 ## HTML Descriptions
 
-`descriptionHtml` from Remotive/WWR is untrusted third-party HTML: it is passed through `sanitizeJobHtml()` (`src/lib/sanitize.ts`) before insert and again when returned by `GET /api/jobs/[id]` and `GET /api/applications/[id]`.
+`descriptionHtml` from Himalayas/WWR is untrusted third-party HTML: it is passed through `sanitizeJobHtml()` (`src/lib/sanitize.ts`) before insert and again when returned by `GET /api/jobs/[id]` and `GET /api/applications/[id]`.

@@ -12,7 +12,7 @@ JWT-based authentication with HttpOnly cookies, proxy (`src/proxy.ts`) route pro
 ## Quick Reference
 
 - **JWT secret**: `JWT_SECRET` env var (required, >=32 chars — no fallback, fails closed), 7-day expiry
-- **Cookie**: `jobapply_token` (HttpOnly, Secure, SameSite=Strict, 7 days)
+- **Cookie**: `jobapply_token` (HttpOnly, Secure, SameSite=Lax, 7 days)
 - **Auth guard**: `await requireAuth(req)` from `src/lib/auth.ts` (async: also checks `users.token_version`)
 - **Admin guard**: `await requireAdmin(req)` from `src/lib/admin-auth.ts`
 - **Cookie helpers** (`setAuthCookie`, `removeAuthCookie`, `getCurrentUser`, ...) are async (Next 16 `cookies()`)

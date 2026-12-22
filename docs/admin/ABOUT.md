@@ -91,6 +91,6 @@ See `docs/authentication/ABOUT.md` for the full impersonation flow (backup cooki
 
 Admins can edit:
 - **Service rates**: Cost per action (resume, cover letter, import, search)
-- **Search tiers**: Graduated cost based on new jobs found
+- **Search tiers**: Graduated cost based on new AI-approved jobs
 
 Changes take effect after 60-second cache expiry (`invalidateRatesCache()` called on save).
