@@ -18,13 +18,14 @@ vi.mock("@/services/job-search/sources/jsearch", () => ({
 }));
 vi.mock("@/lib/email", () => ({ sendEmail: async () => true }));
 
-const judge = { fail: false, reject: [] as string[] };
+const judge = { fail: false, reject: [] as string[], missing: false };
 vi.stubEnv("OPENAI_API_KEY", "test");
 vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => {
   if (judge.fail) return new Response("down", { status: 500 });
   const prompt = JSON.parse(init.body).messages[1].content as string;
   const verdicts = Array.from(prompt.matchAll(/^<job id="(\d+)">\n(.+?) at /gm)).map((m) => ({
     id: Number(m[1]), relevant: !judge.reject.includes(m[2]), score: 80, reason: "test",
+    requirements: judge.missing ? [{ name: "Azure", core: true, evidence: "", status: "missing" }] : [],
   }));
   return Response.json({ choices: [{ message: { content: JSON.stringify({ verdicts }) } }] });
 });
@@ -41,7 +42,7 @@ describe.skipIf(!enabled)("search billing", async () => {
   if (!enabled) return;
   const { db, pool } = await import("@/lib/db");
   const { users, searchConfigs, jobListings, applications } = await import("@/lib/schema");
-  const { runSearchBackground } = await import("@/services/job-search");
+  const { runSearchBackground, recheckJobs, getRecheckState } = await import("@/services/job-search");
   const { deductCredits } = await import("@/lib/credits");
 
   let userId = 0;
@@ -59,6 +60,7 @@ describe.skipIf(!enabled)("search billing", async () => {
     source.fail = false;
     judge.fail = false;
     judge.reject = [];
+    judge.missing = false;
     const [u] = await db.insert(users).values({ email: `t${Date.now()}-${Math.random()}@example.com`, passwordHash: "x", name: "T", credits: 100 });
     userId = Number(u.insertId);
     const [c] = await db.insert(searchConfigs).values({
@@ -102,6 +104,43 @@ describe.skipIf(!enabled)("search billing", async () => {
     judge.fail = false;
     expect(await run()).toMatchObject({ totalNew: 0, creditsCharged: 0 });
     expect((await listings()).every((j) => !j.isHidden)).toBe(true);
+  });
+
+  it("hides jobs with a missing core requirement for free, unless the search is open", async () => {
+    judge.missing = true;
+    expect(await run()).toMatchObject({ totalNew: 4, aiApproved: 0, aiRejected: 4, creditsCharged: 0 });
+    source.jobs = [5, 6].map(job);
+    await db.update(searchConfigs).set({ requirementLevel: "open" }).where(eq(searchConfigs.id, configId));
+    expect(await run()).toMatchObject({ totalNew: 2, aiApproved: 2 });
+    expect((await listings()).filter((j) => !j.isHidden).map((j) => j.title).sort()).toEqual(["Engineer 5", "Engineer 6"]);
+  });
+
+  it("re-checks for free, and leaves the user's own choices and outages alone", async () => {
+    judge.missing = true;
+    judge.reject = [];
+    await run();
+    const before = await credits();
+    const all = await listings();
+    await db.update(jobListings).set({ dismissReason: "no" }).where(eq(jobListings.id, all[0].id));
+
+    judge.missing = false;
+    judge.fail = true;
+    await recheckJobs(userId);
+    expect(getRecheckState(userId)).toMatchObject({ status: "completed", shown: 0, unchecked: 3 });
+    expect((await listings()).every((j) => j.isHidden)).toBe(true);
+
+    judge.fail = false;
+    const search = runSearchBackground(configId, userId, false); // the re-check must wait for it
+    await recheckJobs(userId);
+    await search;
+    expect(getRecheckState(userId)).toMatchObject({ status: "completed", shown: 3, hidden: 0 });
+    expect((await listings()).filter((j) => j.isHidden).map((j) => j.id)).toEqual([all[0].id]);
+
+    // Hidden by the user without a reason: stays hidden
+    await db.update(jobListings).set({ isHidden: true }).where(eq(jobListings.id, all[1].id));
+    await recheckJobs(userId);
+    expect((await listings()).find((j) => j.id === all[1].id)!.isHidden).toBe(true);
+    expect(await credits()).toBe(before);
   });
 
   it("reports an outage as a failure and keeps the search window open", async () => {

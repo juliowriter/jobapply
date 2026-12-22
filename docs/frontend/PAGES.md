@@ -30,8 +30,8 @@ All 25 pages with route paths, auth requirements, and key features.
 | Route | File | Key Features |
 |-------|------|-------------|
 | `/dashboard` | `src/app/dashboard/page.tsx` | **User**: stat cards (jobs, apps, searches, high-match), pipeline chart, recent items. **Admin**: platform-wide stats, signup table |
-| `/dashboard/jobs` | `src/app/dashboard/jobs/page.tsx` | Job list with filters (workType, source, interested, applied, hidden), sorting, pagination. Filter persistence via URL params |
-| `/dashboard/jobs/[id]` | `src/app/dashboard/jobs/[id]/page.tsx` | Job detail: description, match score, AI reasoning, action buttons (Interested, Generate Resume/CL) |
+| `/dashboard/jobs` | `src/app/dashboard/jobs/page.tsx` | Job list with filters (workType, source, interested, applied, hidden), sorting, pagination, Missing Skills panel with free re-check (`src/components/missing-skills.tsx`). Filter persistence via URL params |
+| `/dashboard/jobs/[id]` | `src/app/dashboard/jobs/[id]/page.tsx` | Job detail: description, match score, AI reasoning, must-have checklist, action buttons (Interested, Generate Resume/CL) |
 | `/dashboard/applications` | `src/app/dashboard/applications/page.tsx` | Application list with status filters, company/date display |
 | `/dashboard/applications/[id]` | `src/app/dashboard/applications/[id]/page.tsx` | Application detail: status management, timeline events, linked documents |
 | `/dashboard/documents` | `src/app/dashboard/documents/page.tsx` | Generated documents list with type/version/date. Edit, download PDF, delete actions |

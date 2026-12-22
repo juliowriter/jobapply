@@ -18,6 +18,12 @@ import Link from "next/link";
 import { ProgressSteps } from "@/components/ui/progress-steps";
 import { useCreditRates } from "@/hooks/use-credit-rates";
 
+const STATUS_STYLE = {
+  met: "text-green-700 dark:text-green-400",
+  close: "text-blue-700 dark:text-blue-400",
+  missing: "text-amber-700 dark:text-amber-400",
+};
+
 const RESUME_STEPS = [
   { label: "Loading profile and job data", duration: 5000 },
   { label: "Generating tailored resume with AI", duration: 25000 },
@@ -50,6 +56,7 @@ interface Job {
   seniorityLevel: string | null;
   matchScore: string | null;
   matchReasoning: string | null;
+  requirements: { name: string; core: boolean; evidence: string; status: "met" | "close" | "missing" }[];
   postedAt: string | null;
   discoveredAt: string;
   application: {
@@ -73,6 +80,7 @@ export default function JobDetailPage() {
   const [dismissReason, setDismissReason] = useState("");
 
   const DISMISS_REASONS = [
+    "Requires skills I don't have",
     "Wrong field/industry",
     "Too senior",
     "Too junior",
@@ -363,7 +371,20 @@ export default function JobDetailPage() {
             <CardTitle className="text-lg">Match Analysis</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-sm">{job.matchReasoning}</p>
+            <p className="text-sm">{job.matchReasoning.replace(/^\[AI(-rejected)?\] /, "")}</p>
+            {job.requirements.length > 0 && (
+              <ul className="mt-4 space-y-2 text-sm">
+                {job.requirements.map((r) => (
+                  <li key={r.name} className="flex flex-wrap items-baseline gap-x-2">
+                    <span className={`w-16 shrink-0 text-xs font-medium ${STATUS_STYLE[r.status]}`}>
+                      {r.status === "met" ? "Met" : r.status === "close" ? "Close" : "Missing"}
+                    </span>
+                    <span className={r.core ? "font-medium" : ""}>{r.name}</span>
+                    {r.evidence && <span className="text-xs text-muted-foreground">from your profile: {r.evidence}</span>}
+                  </li>
+                ))}
+              </ul>
+            )}
           </CardContent>
         </Card>
       )}

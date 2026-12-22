@@ -4,6 +4,7 @@ import { useEffect, useState, useRef, Suspense } from "react";
 import Link from "next/link";
 import { formatSalary } from "@/lib/format-salary";
 import { SourceCredit } from "@/components/source-credit";
+import { MissingSkills } from "@/components/missing-skills";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,7 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   ExternalLink, Eye, EyeOff, Building2, MapPin, Clock,
   DollarSign, ChevronLeft, ChevronRight, Play, Loader2,
-  ChevronDown, Plus, Link as LinkIcon, FileText, X, Star, Upload, CheckCircle, AlertTriangle, Filter,
+  ChevronDown, Plus, Link as LinkIcon, FileText, X, Star, Upload, CheckCircle, AlertTriangle, Filter, ListChecks,
 } from "lucide-react";
 import { ProgressSteps } from "@/components/ui/progress-steps";
 import { useCreditRates } from "@/hooks/use-credit-rates";
@@ -40,6 +41,7 @@ interface Job {
   salaryMax: number | null;
   matchScore: string | null;
   matchReasoning: string | null;
+  requirements: { name: string; status: string }[];
   postedAt: string | null;
   discoveredAt: string;
   isHidden: boolean;
@@ -113,10 +115,12 @@ function JobsPageContent() {
 
   // Dismiss reasons management
   const [showDismissReasons, setShowDismissReasons] = useState(false);
+  const [showMissingSkills, setShowMissingSkills] = useState(false);
   const [dismissReasons, setDismissReasons] = useState<string[]>([]);
   const [dismissReasonsLoading, setDismissReasonsLoading] = useState(false);
 
   const DISMISS_REASONS = [
+    "Requires skills I don't have",
     "Wrong field/industry",
     "Too senior",
     "Too junior",
@@ -863,8 +867,20 @@ function JobsPageContent() {
             <AlertTriangle className="h-3 w-3" />
             AI Filters
           </Button>
+          <Button
+            type="button"
+            variant={showMissingSkills ? "default" : "outline"}
+            size="sm"
+            onClick={() => setShowMissingSkills(!showMissingSkills)}
+            className="gap-1"
+          >
+            <ListChecks className="h-3 w-3" />
+            Missing Skills
+          </Button>
         </div>
       </div>
+
+      {showMissingSkills && <MissingSkills onRechecked={() => fetchJobsRef.current()} />}
 
       {showDismissReasons && (
         <Card>
@@ -971,6 +987,11 @@ function JobsPageContent() {
                     {job.matchReasoning && job.matchReasoning.startsWith("[AI]") && (
                       <p className="text-xs text-muted-foreground mt-1 italic line-clamp-1">
                         {job.matchReasoning.replace("[AI] ", "")}
+                      </p>
+                    )}
+                    {job.requirements.some((r) => r.status === "missing") && (
+                      <p className="text-xs text-amber-700 dark:text-amber-400 mt-1">
+                        Missing: {job.requirements.filter((r) => r.status === "missing").map((r) => r.name).join(", ")}
                       </p>
                     )}
                   </div>

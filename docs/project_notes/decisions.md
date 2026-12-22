@@ -4,6 +4,12 @@ Log of key design decisions and their rationale. Add new entries at the top.
 
 ---
 
+## 2026-12 — Must-Haves Are Checked One by One
+
+The AI Judge was told to approve when in doubt and noticed gaps ("requires Salesforce expertise not shown") while approving anyway: 71 of 110 jobs for a new user, who then dismissed the ones with hard requirements. Now the AI reports each must-have with evidence from the profile, and code decides, with a level per search (default Balanced).
+
+Tested on those 110 jobs: all 6 dismissed for requirements stay hidden, and about 20-25 jobs are shown. gpt-6-luna stays: it agreed with itself on 92-95% of verdicts (Haiku 5.5: 89%) at about a third of the cost per run. Borderline jobs can still flip between runs.
+
 ## 2026-12 — One AI Client, Model per Task
 
 All AI calls go through `src/lib/ai.ts` (`MODELS`). Documents and resume import use Claude Sonnet 5.6 (same price as 5.5; errors there reach every later document). Job import uses Haiku 5.5.
@@ -70,7 +76,7 @@ Job searches are triggered manually via "Run Search" button. No cron scheduler. 
 
 ## 2026-03 — AI Judge Fail-Safe: Hide by Default
 
-Jobs without an AI verdict are hidden by default. Rationale: it's better for users to miss a good job than to be overwhelmed by irrelevant ones. The AI Judge has a bias toward approval to counterbalance this.
+Jobs without an AI verdict are hidden by default. Rationale: it's better for users to miss a good job than to be overwhelmed by irrelevant ones. (The bias toward approval that used to counterbalance this was dropped in 2026-12.)
 
 ## 2026-03 — Profile-Driven Filtering
 

@@ -31,6 +31,7 @@ interface SearchConfig {
   maxSalary: number | null;
   excludeClearanceJobs: boolean;
   aiInstructions: string | null;
+  requirementLevel: string;
   lastSearchedAt: string | null;
 }
 
@@ -58,6 +59,7 @@ export default function SearchConfigsPage() {
     maxSalary: "",
     excludeClearanceJobs: true,
     aiInstructions: "",
+    requirementLevel: "balanced",
   });
 
   useEffect(() => {
@@ -99,6 +101,7 @@ export default function SearchConfigsPage() {
       maxSalary: form.maxSalary ? parseInt(form.maxSalary) : null,
       excludeClearanceJobs: form.excludeClearanceJobs,
       aiInstructions: form.aiInstructions || null,
+      requirementLevel: form.requirementLevel,
     };
 
     const method = editingId ? "PUT" : "POST";
@@ -132,6 +135,7 @@ export default function SearchConfigsPage() {
       maxSalary: config.maxSalary?.toString() || "",
       excludeClearanceJobs: config.excludeClearanceJobs !== false,
       aiInstructions: config.aiInstructions || "",
+      requirementLevel: config.requirementLevel || "balanced",
     });
     setShowForm(true);
     const titles = (config.jobTitles || []).join("\n");
@@ -256,7 +260,7 @@ export default function SearchConfigsPage() {
     setForm({
       name: "", jobTitles: "", locations: "", workTypes: ["remote"],
       keywords: "", excludedKeywords: "", minSalary: "", maxSalary: "",
-      excludeClearanceJobs: true, aiInstructions: "",
+      excludeClearanceJobs: true, aiInstructions: "", requirementLevel: "balanced",
     });
     setSuggestions([]);
   }
@@ -431,6 +435,22 @@ export default function SearchConfigsPage() {
                 />
                 <span className="font-medium">Exclude jobs requiring security clearance / US citizenship</span>
               </label>
+            </div>
+            <div>
+              <label htmlFor="requirement-level" className="text-sm font-medium">Must-have requirements</label>
+              <p className="text-xs text-muted-foreground mb-1">
+                What to do with jobs that require something your profile doesn&apos;t show. &quot;Nice to have&quot; items never count.
+              </p>
+              <select
+                id="requirement-level"
+                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                value={form.requirementLevel}
+                onChange={(e) => setForm({ ...form, requirementLevel: e.target.value })}
+              >
+                <option value="strict">Strict: hide jobs with any missing must-have</option>
+                <option value="balanced">Balanced: allow one small gap, hide the rest</option>
+                <option value="open">Open: show them all and name the gaps</option>
+              </select>
             </div>
             <div>
               <label className="text-sm font-medium">

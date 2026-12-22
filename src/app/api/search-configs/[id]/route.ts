@@ -5,6 +5,7 @@ import { searchConfigs } from "@/lib/schema";
 import { eq, and } from "drizzle-orm";
 import { parseJson } from "@/lib/json-parse";
 import { z } from "zod";
+import { REQUIREMENT_LEVELS } from "@/services/job-search/job-rules";
 import { parseBody, parseId, zBool } from "@/lib/validate";
 
 const zStrList = (maxItems: number, maxLen: number) => z.array(z.string().trim().max(maxLen)).max(maxItems);
@@ -27,6 +28,7 @@ const SearchConfigFields = {
   isActive: zBool,
   excludeClearanceJobs: zBool,
   aiInstructions: z.string().max(10000).nullable(),
+  requirementLevel: z.enum(REQUIREMENT_LEVELS),
 };
 
 const UpdateSearchConfigSchema = z.object(SearchConfigFields).partial();
@@ -95,6 +97,7 @@ export async function PUT(req: NextRequest, props: { params: Promise<{ id: strin
   if (d.isActive !== undefined) update.isActive = d.isActive;
   if (d.excludeClearanceJobs !== undefined) update.excludeClearanceJobs = d.excludeClearanceJobs;
   if (d.aiInstructions !== undefined) update.aiInstructions = d.aiInstructions || null;
+  if (d.requirementLevel !== undefined) update.requirementLevel = d.requirementLevel;
 
   if (Object.keys(update).length > 0) {
     await db

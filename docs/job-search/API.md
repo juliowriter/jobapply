@@ -132,6 +132,23 @@ A config marked `running` with no live search in this process (interrupted by a 
 
 ---
 
+## `/api/jobs/recheck`
+
+**Auth**: requireAuth
+
+- `POST`: judges recent jobs again with the current profile. Free, once per 10 minutes. 202 started, 409 already running, 429 too soon, 403 blocked
+- `GET`: `{ status: "idle" | "running" | "failed" }` or `{ status: "completed", shown, hidden, unchecked }`. Kept in memory, so a restart resets it to `idle`
+
+---
+
+## GET `/api/jobs/missing-skills`
+
+**Auth**: requireAuth
+
+**Response**: `{ skills: { name, jobs }[] }`: must-haves missing from the profile in at least 2 jobs of the last 30 days, up to 15.
+
+---
+
 ## GET `/api/jobs/dismiss-reasons`
 
 **Auth**: requireAuth

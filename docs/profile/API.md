@@ -160,6 +160,7 @@ Human/spoken languages with proficiency level. Surfaced as the final section on 
 | `sources` | object | No | `{himalayas: true, jsearch: true, weworkremotely: true}` |
 | `excludeClearanceJobs` | boolean | No | `true` |
 | `aiInstructions` | string | No | |
+| `requirementLevel` | string | No | `strict`, `balanced` (default) or `open` |
 | `searchFrequencyHours` | int | No | `12` |
 
 ### GET/PUT/DELETE `/api/search-configs/[id]`

@@ -43,6 +43,7 @@ Each search config defines its own:
 - Enabled sources
 - `excludeClearanceJobs` flag
 - Custom `aiInstructions` for the AI Judge
+- `requirementLevel`: how strictly must-have requirements are applied (see [FILTERS.md](FILTERS.md))
 
 The AI Judge **groups jobs by searchConfigId** and applies per-config profile + instructions, preventing cross-contamination between configs.
 

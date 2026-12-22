@@ -5,6 +5,7 @@ import { searchConfigs } from "@/lib/schema";
 import { eq, desc } from "drizzle-orm";
 import { parseJson } from "@/lib/json-parse";
 import { z } from "zod";
+import { REQUIREMENT_LEVELS } from "@/services/job-search/job-rules";
 import { parseBody, zBool } from "@/lib/validate";
 
 const zStrList = (maxItems: number, maxLen: number) => z.array(z.string().trim().max(maxLen)).max(maxItems);
@@ -27,6 +28,7 @@ const SearchConfigFields = {
   isActive: zBool,
   excludeClearanceJobs: zBool,
   aiInstructions: z.string().max(10000).nullable(),
+  requirementLevel: z.enum(REQUIREMENT_LEVELS),
 };
 
 const CreateSearchConfigSchema = z.object({
@@ -42,6 +44,7 @@ const CreateSearchConfigSchema = z.object({
   isActive: SearchConfigFields.isActive.optional(),
   excludeClearanceJobs: SearchConfigFields.excludeClearanceJobs.optional(),
   aiInstructions: SearchConfigFields.aiInstructions.optional(),
+  requirementLevel: SearchConfigFields.requirementLevel.optional(),
 });
 
 export async function GET(req: NextRequest) {
@@ -77,7 +80,7 @@ export async function POST(req: NextRequest) {
     name, jobTitles, locations, workTypes, keywords,
     excludedKeywords, minSalary, maxSalary, salaryCurrency,
     sources, searchFrequencyHours, isActive, excludeClearanceJobs,
-    aiInstructions,
+    aiInstructions, requirementLevel,
   } = parsed.data;
 
   if (jobTitles.filter(Boolean).length === 0) {
@@ -99,6 +102,7 @@ export async function POST(req: NextRequest) {
     sources: sources || { himalayas: true, jsearch: true, weworkremotely: true },
     excludeClearanceJobs: excludeClearanceJobs !== false,
     aiInstructions: aiInstructions || null,
+    requirementLevel: requirementLevel ?? "balanced",
     searchFrequencyHours: searchFrequencyHours || 12,
   });
   const insertId = Number(result[0].insertId);

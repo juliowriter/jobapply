@@ -76,33 +76,33 @@ Uses `MODELS.judge` (gpt-6-luna, JSON schema output) to evaluate jobs that passe
 1. Fetches up to 200 non-hidden jobs without AI evaluation, **filtered in SQL before the LIMIT** (`match_score IS NOT NULL`, `match_reasoning` not starting with `[AI] `, `[AI-rejected]`, `[Auto-hidden`), newest first. (Previously it took 200 arbitrary rows and filtered in code, so users with 200+ judged jobs stopped getting new jobs evaluated.)
 2. Groups jobs by `searchConfigId` (each config gets its own scoped profile)
 3. Builds dynamic prompt per config including:
-   - User's job titles, skills, experience level
+   - The full profile without name and contact details (`src/services/candidate-profile.ts`), and the config's job titles
    - Config-specific `aiInstructions`
-   - User's dismissal history (50 most recent, deduplicated) for learning
-4. Processes batches of 5 jobs, 3 at a time, with up to 6,000 characters per job (start and end of long postings)
-5. Model output is untrusted: `normalizeVerdict()` coerces `id` to a number, treats only `relevant === true` / `"true"` as approved, clamps `score` to 0-100 (default 50/0), caps `reason`
+   - User's dismissal history (50 most recent, as "job title: reason")
+4. Processes batches of 5 jobs, 3 at a time, with up to 12,000 characters per job (start and end of long postings)
+5. Model output is untrusted: `normalizeVerdict()` coerces `id` to a number, treats only `relevant === true` / `"true"` as relevant, drops malformed requirements, clamps `score` to 0-100 (default 50/0), caps `reason`
 6. Updates are scoped to the batch job's id **and** the user (`WHERE id = ? AND user_id = ?`)
 7. Returns the job IDs that were approved, rejected and left pending
 
-### Evaluation Criteria
+### Must-have requirements
 
-The AI evaluates each job against 7 criteria:
-1. Is this a real job posting? (rejects comments, questions, thank-yous, referrals)
-2. Does the field/expertise align with the candidate?
-3. Is skill overlap reasonable?
-4. Is seniority appropriate?
-5. No clearance requirements? (if configured)
-6. Would a recruiter send this to the candidate?
-7. **Bias toward approval** when in doubt
+For each job the AI lists up to 8 must-haves the posting states, each with `core`, `evidence` (words from the profile) and `status` (`met`, `close`, `missing`). A claim without evidence is stored as `missing`. Preferred items and everyday basics (Git, Agile, soft skills) are left out. The AI also answers `relevant`: right field, right seniority, a real posting.
 
-### Scoring Scale
+**The code decides**, in `decideMatch()` (`job-rules.ts`), using the search's `requirement_level`:
 
-| Score | Label | Action |
-|-------|-------|--------|
-| 0-30 | Poor match | Hidden, `[AI-rejected]` prefix |
-| 31-60 | Possible match | Shown, `[AI]` prefix |
-| 61-80 | Good match | Shown, `[AI]` prefix |
-| 81-100 | Excellent match | Shown, `[AI]` prefix |
+| Level | Hidden when |
+|---|---|
+| `strict` | any must-have is missing |
+| `balanced` (default) | one core or two ordinary must-haves are missing |
+| `open` | never because of requirements |
+
+`relevant: false` hides the job at every level. `close` never counts as missing. Scores are capped when something is missing: 70 for one ordinary gap, 50 for two or more, 40 for a core one.
+
+The profile is the only source of truth: a skill the user has but didn't list counts as missing. The Missing Skills panel on the jobs page shows which ones come up most (`countMissingSkills()`), adds them on click, and re-checks jobs.
+
+### Re-check
+
+`recheckJobs(userId)` (`index.ts`) judges jobs from the last 30 days again with the current profile. It is free, runs in the per-user queue, and skips manual, dismissed, applied-to and user-hidden or user-restored jobs. If the AI fails, a job keeps its old verdict.
 
 ### Fail-Safe
 

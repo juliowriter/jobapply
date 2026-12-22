@@ -48,6 +48,7 @@ export async function GET(req: NextRequest, props: { params: Promise<{ id: strin
     ...job,
     descriptionHtml: job.descriptionHtml ? sanitizeJobHtml(job.descriptionHtml) : job.descriptionHtml,
     requiredSkills: parseJson(job.requiredSkills, []),
+    requirements: parseJson(job.requirements, []),
     application: app || null,
     publisher: job.source === "jsearch" && rawData.job_publisher ? String(rawData.job_publisher) : null,
   });

@@ -141,6 +141,7 @@ export async function GET(req: NextRequest) {
     return {
       ...r.job,
       requiredSkills: parseJson(r.job.requiredSkills, []),
+      requirements: parseJson(r.job.requirements, []),
       applicationStatus: r.applicationStatus || null,
       applicationAppliedAt: r.applicationAppliedAt || null,
       publisher: r.job.source === "jsearch" && rawData.job_publisher ? String(rawData.job_publisher) : null,

@@ -162,6 +162,7 @@ User-defined job search parameters. Each user can have multiple configs.
 | `sources` | json | | `{himalayas: bool, jsearch: bool, weworkremotely: bool}` (older rows: `remotive`) |
 | `excludeClearanceJobs` | boolean | default true | |
 | `aiInstructions` | text | | Custom AI Judge instructions per config |
+| `requirementLevel` | enum | NOT NULL, default `balanced` | `strict`, `balanced`, `open` |
 | `searchFrequencyHours` | int | default 12 | |
 | `lastSearchedAt` | timestamp | | |
 | `searchStatus` | varchar(20) | | `running\|completed\|failed\|null` |
@@ -198,6 +199,7 @@ Discovered jobs, scoped per user. Deduplication via unique constraint on (userId
 | `seniorityLevel` | varchar(50) | | |
 | `matchScore` | decimal(5,2) | | 0-100 from scorer/AI |
 | `matchReasoning` | text | | Prefixed: `[AI]`, `[AI-rejected]`, `[Auto-hidden]` |
+| `requirements` | json | | Must-haves checked by the AI Judge: `[{name, core, evidence, status}]`. Empty for jobs in another field |
 | `postedAt` | timestamp | | |
 | `expiresAt` | timestamp | | |
 | `discoveredAt` | timestamp | defaultNow | |

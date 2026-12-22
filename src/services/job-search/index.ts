@@ -221,16 +221,44 @@ export function claimSearchSlot(searchConfigId: number): boolean {
  * Caller must have claimed the slot with claimSearchSlot().
  */
 export function runSearchBackground(searchConfigId: number, userId: number, isAdmin: boolean): Promise<void> {
+  return enqueueForUser(userId, () =>
+    runSearchBackgroundInner(searchConfigId, userId, isAdmin).finally(() => activeSearches.delete(searchConfigId)));
+}
+
+function enqueueForUser(userId: number, task: () => Promise<void>): Promise<void> {
   const previous = userQueues.get(userId) || Promise.resolve();
   const next = previous
     .catch(() => {})
-    .then(() => runSearchBackgroundInner(searchConfigId, userId, isAdmin))
+    .then(task)
     .finally(() => {
-      activeSearches.delete(searchConfigId);
       if (userQueues.get(userId) === next) userQueues.delete(userId);
     });
   userQueues.set(userId, next);
   return next;
+}
+
+export type RecheckState =
+  | { status: "running" }
+  | { status: "completed"; shown: number; hidden: number; unchecked: number }
+  | { status: "failed" };
+const rechecks = new Map<number, RecheckState>();
+
+export function getRecheckState(userId: number): RecheckState | null {
+  return rechecks.get(userId) ?? null;
+}
+
+/** Judge the user's recent jobs again with the current profile. Free; waits for a running search. */
+export function recheckJobs(userId: number): Promise<void> {
+  rechecks.set(userId, { status: "running" });
+  return enqueueForUser(userId, async () => {
+    try {
+      const { approved, rejected, pending } = await evaluateWithAI(userId, true);
+      rechecks.set(userId, { status: "completed", shown: approved.length, hidden: rejected.length, unchecked: pending.length });
+    } catch (err) {
+      console.error(`Re-check failed for user ${userId}:`, err);
+      rechecks.set(userId, { status: "failed" });
+    }
+  });
 }
 
 async function runSearchBackgroundInner(searchConfigId: number, userId: number, isAdmin: boolean) {
