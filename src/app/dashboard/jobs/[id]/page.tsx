@@ -1,5 +1,7 @@
 "use client";
 
+import { formatSalary } from "@/lib/format-salary";
+import { SourceCredit } from "@/components/source-credit";
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
@@ -190,7 +192,7 @@ export default function JobDetailPage() {
   if (notFound && !job) return <p className="text-muted-foreground">This job could not be found. It may have been deleted.</p>;
   if (!job) return <div className="animate-pulse">Loading...</div>;
 
-  const salary = formatSalary(job.salaryMin, job.salaryMax, job.salaryCurrency);
+  const salary = formatSalary(job.salaryMin, job.salaryMax, job.salaryCurrency, job.salaryPeriod);
 
   return (
     <div className="max-w-4xl space-y-6">
@@ -236,6 +238,7 @@ export default function JobDetailPage() {
           )}
         </div>
         <div className="flex gap-2">
+          {job.sourceUrl && (
           <a href={job.sourceUrl} target="_blank" rel="noopener noreferrer">
             <Button variant="outline" size="sm">
               <ExternalLink className="h-4 w-4 mr-1" />
@@ -243,6 +246,8 @@ export default function JobDetailPage() {
               <span className="sm:hidden">Original</span>
             </Button>
           </a>
+          )}
+          <span className="self-center"><SourceCredit source={job.source} url={job.sourceUrl} /></span>
           <Button variant="ghost" size="sm" onClick={() => setShowDismissForm(!showDismissForm)} title="Hide this job">
             <EyeOff className="h-4 w-4" />
           </Button>
@@ -402,13 +407,4 @@ export default function JobDetailPage() {
       </Card>
     </div>
   );
-}
-
-function formatSalary(min: number | null, max: number | null, currency: string | null): string {
-  if (!min && !max) return "";
-  const c = currency || "USD";
-  const fmt = (n: number) => `${c === "USD" ? "$" : c}${(n / 1000).toFixed(0)}k`;
-  if (min && max) return `${fmt(min)} - ${fmt(max)}`;
-  if (min) return `${fmt(min)}+`;
-  return `Up to ${fmt(max!)}`;
 }

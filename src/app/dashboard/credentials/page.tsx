@@ -77,7 +77,7 @@ export default function CredentialsPage() {
           <CardTitle>Free Sources (No Keys Needed)</CardTitle>
         </CardHeader>
         <CardContent className="space-y-2">
-          {["Remotive", "We Work Remotely", "Craigslist"].map((name) => (
+          {["Himalayas", "We Work Remotely"].map((name) => (
             <div key={name} className="flex items-center justify-between p-3 border rounded-md">
               <p className="font-medium">{name}</p>
               <Badge variant="success">Ready</Badge>

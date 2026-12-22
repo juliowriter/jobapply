@@ -17,6 +17,7 @@ export interface JobSearchResult {
   requiredSkills?: string[];
   seniorityLevel?: string;
   postedAt?: Date;
+  expiresAt?: Date;
   rawData?: Record<string, unknown>;
 }
 
@@ -29,5 +30,4 @@ export interface SearchParams {
   excludeClearanceJobs?: boolean;
   minSalary?: number | null;
   salaryCurrency?: string;
-  lastSearchedAt?: Date;
 }

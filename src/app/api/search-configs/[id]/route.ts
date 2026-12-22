@@ -96,25 +96,6 @@ export async function PUT(req: NextRequest, props: { params: Promise<{ id: strin
   if (d.excludeClearanceJobs !== undefined) update.excludeClearanceJobs = d.excludeClearanceJobs;
   if (d.aiInstructions !== undefined) update.aiInstructions = d.aiInstructions || null;
 
-  // A changed query hasn't been searched yet, so the next run must not use the
-  // narrow "since last search" window. (The UI re-sends unchanged fields.)
-  if (d.jobTitles !== undefined || d.locations !== undefined || d.workTypes !== undefined) {
-    const [current] = await db
-      .select({ jobTitles: searchConfigs.jobTitles, locations: searchConfigs.locations, workTypes: searchConfigs.workTypes })
-      .from(searchConfigs)
-      .where(and(eq(searchConfigs.id, id), eq(searchConfigs.userId, auth.userId)))
-      .limit(1);
-    const changed = (next: unknown, prev: unknown) =>
-      next !== undefined && JSON.stringify(next ?? []) !== JSON.stringify(parseJson(prev, []));
-    if (current && (
-      changed(update.jobTitles, current.jobTitles) ||
-      changed(update.locations, current.locations) ||
-      changed(update.workTypes, current.workTypes)
-    )) {
-      update.lastSearchedAt = null;
-    }
-  }
-
   if (Object.keys(update).length > 0) {
     await db
       .update(searchConfigs)

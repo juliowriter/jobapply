@@ -1,9 +1,9 @@
 import { sanitizeJobHtml } from "@/lib/sanitize";
 import { db } from "@/lib/db";
-import { jobListings, searchConfigs, searchRuns, users } from "@/lib/schema";
-import { eq, sql, and, gte } from "drizzle-orm";
+import { applications, jobListings, searchConfigs, searchRuns, users } from "@/lib/schema";
+import { eq, sql, and, gte, lt, notExists } from "drizzle-orm";
 import { JobSearchResult, SearchParams } from "./types";
-import { searchRemotive } from "./sources/remotive";
+import { searchHimalayas } from "./sources/himalayas";
 import { searchJSearch } from "./sources/jsearch";
 import { searchWeWorkRemotely } from "./sources/weworkremotely";
 import { parseJson } from "@/lib/json-parse";
@@ -14,13 +14,14 @@ import { shouldRejectJob } from "./hard-filters";
 import { isBelowMinSalary, jobContentKey } from "./job-rules";
 import { scoreUnscored } from "./scorer";
 import { evaluateWithAI } from "./ai-judge";
+import { SourcePausedError } from "./quota";
 import { getCreditCost, deductCredits, getSearchCreditCost } from "@/lib/credits";
 import { sendEmail } from "@/lib/email";
 
 type SourceFn = (params: SearchParams) => Promise<JobSearchResult[]>;
 
 const SOURCES: Record<string, SourceFn> = {
-  remotive: searchRemotive,
+  himalayas: searchHimalayas,
   jsearch: searchJSearch,
   weworkremotely: searchWeWorkRemotely,
 };
@@ -30,7 +31,7 @@ const SOURCES: Record<string, SourceFn> = {
 // older-but-still-active listings.
 const MAX_AGE_DAYS: Record<string, number> = {
   jsearch: 15,
-  remotive: 45,
+  himalayas: 45,
   weworkremotely: 45,
 };
 const DEFAULT_MAX_AGE_DAYS = 15;
@@ -42,6 +43,8 @@ export interface SearchResult {
   aiRejected: number;
   aiPending: number;
   creditsCharged?: number;
+  /** Shown to the user when a source could not be searched */
+  notice?: string;
   sourceBreakdown: { source: string; found: number; new: number; status: string; error?: string }[];
 }
 
@@ -63,20 +66,23 @@ export async function runSearch(searchConfigId: number, userId: number): Promise
     excludeClearanceJobs: config.excludeClearanceJobs,
     minSalary: config.minSalary,
     salaryCurrency: config.salaryCurrency,
-    lastSearchedAt: config.lastSearchedAt ? new Date(config.lastSearchedAt) : undefined,
   };
 
   let totalFound = 0;
   const newJobIds = new Set<number>();
   const sourceBreakdown: SearchResult["sourceBreakdown"] = [];
 
+  await removeExpiredJobs();
   const knownJobs = await loadKnownJobs(userId);
+  let notice: string | undefined;
+  let pausedNotice: string | undefined;
 
   // Respect config's sources field — only run enabled sources
   const configuredSources = parseJson<Record<string, boolean>>(config.sources, {});
   const hasConfiguredSources = Object.keys(configuredSources).length > 0;
   const sourceNames = Object.keys(SOURCES).filter((name) =>
-    !hasConfiguredSources || configuredSources[name] !== false
+    // Himalayas replaced Remotive and inherits its on/off setting
+    !hasConfiguredSources || (configuredSources[name] ?? (name === "himalayas" ? configuredSources.remotive : true)) !== false
   );
 
   const searchPromises = sourceNames.map(async (sourceName) => {
@@ -124,6 +130,11 @@ export async function runSearch(searchConfigId: number, userId: number): Promise
         .where(eq(searchRuns.id, runId));
 
       console.error(`Search source ${sourceName} failed:`, err);
+      if (err instanceof SourcePausedError) {
+        notice = pausedNotice = "One of our job sources reached its limit for now, so on-site and hybrid results may be missing. Please search again in a day or two.";
+      } else {
+        notice ??= "One of our job sources could not be reached, so some results may be missing.";
+      }
       sourceBreakdown.push({ source: sourceName, found: 0, new: 0, status: "failed", error: errorMsg });
       return { found: 0, new: 0 };
     }
@@ -158,10 +169,7 @@ export async function runSearch(searchConfigId: number, userId: number): Promise
     console.error("AI Judge error:", err);
   }
 
-  // JSearch narrows its date window from lastSearchedAt, so don't advance it when
-  // JSearch (or everything) failed: the next search would skip the missed days.
-  const jsearchFailed = sourceBreakdown.some((s) => s.source === "jsearch" && s.status === "failed");
-  if (!jsearchFailed && sourceBreakdown.some((s) => s.status === "completed")) {
+  if (sourceBreakdown.some((s) => s.status === "completed")) {
     await db
       .update(searchConfigs)
       .set({ lastSearchedAt: new Date() })
@@ -169,10 +177,21 @@ export async function runSearch(searchConfigId: number, userId: number): Promise
   }
 
   if (sourceBreakdown.length > 0 && sourceBreakdown.every((s) => s.status === "failed")) {
-    throw new Error("All job sources failed");
+    throw new SearchUnavailableError(pausedNotice || "Our job sources could not be reached. Please try again in a few minutes.");
   }
 
-  return { totalFound, totalNew: newJobIds.size, aiApproved, aiRejected, aiPending, sourceBreakdown };
+  return { totalFound, totalNew: newJobIds.size, aiApproved, aiRejected, aiPending, notice, sourceBreakdown };
+}
+
+class SearchUnavailableError extends Error {}
+
+/** Himalayas requires expired jobs to be removed. Jobs the user is tracking stay as their record. */
+async function removeExpiredJobs(): Promise<void> {
+  await db.delete(jobListings).where(and(
+    eq(jobListings.source, "himalayas"),
+    lt(jobListings.expiresAt, new Date()),
+    notExists(db.select({ one: sql`1` }).from(applications).where(eq(applications.jobListingId, jobListings.id))),
+  ));
 }
 
 // ---------------------------------------------------------------------------
@@ -295,6 +314,7 @@ async function runSearchBackgroundInner(searchConfigId: number, userId: number, 
     }
   } catch (err) {
     console.error("Background search failed:", err);
+    if (err instanceof SearchUnavailableError) finalResult = JSON.stringify({ error: err.message });
   } finally {
     // Always release the "running" lock, whatever happened above
     if (!stored) {
@@ -406,6 +426,7 @@ async function insertJobs(
           requiredSkills: job.requiredSkills,
           seniorityLevel: job.seniorityLevel,
           postedAt: job.postedAt,
+          expiresAt: job.expiresAt,
           searchConfigId,
           rawData: job.rawData,
         })
@@ -415,6 +436,7 @@ async function insertJobs(
             description: sql`VALUES(description)`,
             salaryMin: sql`VALUES(salary_min)`,
             salaryMax: sql`VALUES(salary_max)`,
+            expiresAt: sql`VALUES(expires_at)`,
           },
         });
 

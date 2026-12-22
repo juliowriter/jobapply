@@ -23,10 +23,10 @@ vi.stubEnv("OPENAI_API_KEY", "test");
 vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => {
   if (judge.fail) return new Response("down", { status: 500 });
   const prompt = JSON.parse(init.body).messages[1].content as string;
-  const verdicts = Array.from(prompt.matchAll(/^\[(\d+)\]\. (.+?) at /gm)).map((m) => ({
+  const verdicts = Array.from(prompt.matchAll(/^<job id="(\d+)">\n(.+?) at /gm)).map((m) => ({
     id: Number(m[1]), relevant: !judge.reject.includes(m[2]), score: 80, reason: "test",
   }));
-  return Response.json({ choices: [{ message: { content: JSON.stringify(verdicts) } }] });
+  return Response.json({ choices: [{ message: { content: JSON.stringify({ verdicts }) } }] });
 });
 
 function job(n: number): JobSearchResult {

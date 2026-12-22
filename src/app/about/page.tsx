@@ -313,7 +313,7 @@ export default function AboutPage() {
               {
                 icon: Search,
                 title: "Smart Multi-Source Search",
-                desc: "Aggregates jobs from Indeed, LinkedIn, Monster, ZipRecruiter, Remotive, WeWorkRemotely, Craigslist, and many more. One search, all major platforms.",
+                desc: "Aggregates jobs from Indeed, LinkedIn, Monster, ZipRecruiter, Himalayas, We Work Remotely, and more. One search, many platforms.",
               },
               {
                 icon: Sparkles,

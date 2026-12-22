@@ -1,3 +1,5 @@
+import { readCache, writeCache } from "@/lib/source-cache";
+import { SourcePausedError, loadQuota, mayRequest, parseQuota, saveQuota } from "../quota";
 import { JobSearchResult, SearchParams } from "../types";
 import { shouldRejectJob } from "../hard-filters";
 import { hasExcluded } from "../keyword-match";
@@ -10,7 +12,7 @@ const EXCLUDED_PUBLISHERS = [
   "Talent.com", "BeBee", "Jooble", "Ladders", "Adzuna", "Lensa",
   "Learn4Good", "Trabajo.org", "Jobrapido.com", "Snagajob", "Recruit.net",
   "Jobilize", "Salary.com", "Jobgether", "PostJobFree", "Tarta.ai", "JobLeads",
-].join(",");
+].map((p) => p.toLowerCase());
 
 // Preferred publishers for apply links (used in getBestApplyLink)
 const PREFERRED_PUBLISHERS = [
@@ -55,8 +57,6 @@ function deduplicateSearchTerms(jobTitles: string[]): string[] {
 
 /** Most requests one search may spend. The plan's monthly quota is small and shared by every user. */
 export const MAX_REQUESTS_PER_SEARCH = 4;
-const MAX_TITLES_PER_QUERY = 5;
-
 export interface JSearchQuery {
   query: string;
   remoteOnly: boolean;
@@ -64,11 +64,12 @@ export interface JSearchQuery {
 
 /**
  * Turn titles and locations into at most MAX_REQUESTS_PER_SEARCH queries. Each
- * request returns one page and costs one quota unit, so titles are combined
- * with OR. Whatever doesn't fit is rotated in by `rotation` on later searches.
+ * request returns one page and costs one quota unit. Titles that don't fit are
+ * rotated in by `rotation` on later days.
+ * Don't join titles with OR: tested 2026-12, many combinations return nothing.
  */
 export function planQueries(params: SearchParams, rotation = 0): JSearchQuery[] {
-  const titles = rotate(deduplicateSearchTerms(params.jobTitles).map((t) => t.replace(/["()]/g, " ").trim()).filter(Boolean), rotation);
+  const titles = Array.from(deduplicateSearchTerms(params.jobTitles).map((t) => t.replace(/["()]/g, " ").trim()).filter(Boolean));
   if (titles.length === 0) return [];
 
   const isRemote = (v: string) => v.toLowerCase() === "remote";
@@ -87,19 +88,14 @@ export function planQueries(params: SearchParams, rotation = 0): JSearchQuery[] 
   }
 
   const used = places.slice(0, MAX_REQUESTS_PER_SEARCH);
-  const groupsPerPlace = Math.max(1, Math.floor(MAX_REQUESTS_PER_SEARCH / used.length));
-  const covered = titles.slice(0, groupsPerPlace * MAX_TITLES_PER_QUERY);
-  const groupSize = Math.ceil(covered.length / Math.min(groupsPerPlace, covered.length));
+  const titlesPerPlace = Math.max(1, Math.floor(MAX_REQUESTS_PER_SEARCH / used.length));
+  const covered = rotate(titles, rotation * titlesPerPlace).slice(0, titlesPerPlace);
 
-  const queries: JSearchQuery[] = [];
-  for (const { location, remoteOnly } of used) {
-    for (let i = 0; i < covered.length; i += groupSize) {
-      const group = covered.slice(i, i + groupSize);
-      const what = group.length > 1 ? `(${group.join(" OR ")})` : group[0];
-      queries.push({ query: location ? `${what} in ${location}` : what, remoteOnly });
-    }
-  }
-  return queries;
+  // remote_jobs_only alone is ignored by the API; the word "remote" makes it work
+  return used.flatMap(({ location, remoteOnly }) => covered.map((title) => ({
+    query: title + (location ? ` in ${location}` : remoteOnly ? " remote" : ""),
+    remoteOnly,
+  })));
 }
 
 function rotate<T>(items: T[], by: number): T[] {
@@ -108,23 +104,12 @@ function rotate<T>(items: T[], by: number): T[] {
   return [...items.slice(n), ...items.slice(0, n)];
 }
 
-/**
- * Listings older than 15 days are dropped, and a request returns one page, so
- * the widest useful window is a week. Repeat searches look at 3 days.
- */
-function getDatePosted(lastSearchedAt?: Date): string {
-  if (!lastSearchedAt) return "week";
-  const daysSince = (Date.now() - lastSearchedAt.getTime()) / 86_400_000;
-  return daysSince <= 3 ? "3days" : "week";
-}
-
 export async function searchJSearch(params: SearchParams): Promise<JobSearchResult[]> {
   const apiKey = process.env.JSEARCH_API_KEY;
   if (!apiKey) throw new Error("JSearch: no API key configured");
 
   const queries = planQueries(params, Math.floor(Date.now() / 86_400_000));
-  const datePosted = getDatePosted(params.lastSearchedAt);
-  console.log(`JSearch: ${queries.length} requests for ${params.jobTitles.length} titles, date_posted=${datePosted}`);
+  console.log(`JSearch: ${queries.length} requests for ${params.jobTitles.length} titles`);
 
   const results: JobSearchResult[] = [];
   const seen = new Set<string>();
@@ -134,7 +119,7 @@ export async function searchJSearch(params: SearchParams): Promise<JobSearchResu
   for (const [i, query] of Array.from(queries.entries())) {
     if (i > 0) await sleep(1000);
     try {
-      const jobs = await fetchJobs(apiKey, query, datePosted);
+      const jobs = await fetchJobs(apiKey, query);
       succeeded++;
       for (const job of jobs) {
         const jobId = String(job.job_id || "");
@@ -146,7 +131,10 @@ export async function searchJSearch(params: SearchParams): Promise<JobSearchResu
     } catch (err) {
       lastError = err instanceof Error ? err.message : String(err);
       console.error("JSearch request failed:", lastError);
-      if (err instanceof JSearchQuotaError) break;
+      if (err instanceof SourcePausedError) {
+        if (succeeded === 0) throw err;
+        break;
+      }
     }
   }
 
@@ -155,26 +143,42 @@ export async function searchJSearch(params: SearchParams): Promise<JobSearchResu
   return results;
 }
 
-class JSearchQuotaError extends Error {}
-
-async function fetchJobs(apiKey: string, { query, remoteOnly }: JSearchQuery, datePosted: string): Promise<Record<string, unknown>[]> {
+async function fetchJobs(apiKey: string, { query, remoteOnly }: JSearchQuery): Promise<Record<string, unknown>[]> {
   const url = new URL(BASE_URL);
   url.searchParams.set("query", query);
   url.searchParams.set("page", "1");
   url.searchParams.set("num_pages", "1"); // every page is billed as a request
-  url.searchParams.set("date_posted", datePosted);
+  url.searchParams.set("date_posted", "week"); // fixed, so repeat searches share the cache
   url.searchParams.set("country", "us");
-  url.searchParams.set("exclude_job_publishers", EXCLUDED_PUBLISHERS);
   if (remoteOnly) url.searchParams.set("remote_jobs_only", "true");
+
+  // Shared by all users: the monthly quota is small
+  const cached = await readCache<Record<string, unknown>[]>(url.toString());
+  if (cached) return cached;
+  if (!mayRequest(await loadQuota("jsearch"))) throw new SourcePausedError("JSearch paused to spread the monthly quota");
 
   const res = await fetchWithBackoff(url.toString(), {
     "x-rapidapi-host": "jsearch.p.rapidapi.com",
     "x-rapidapi-key": apiKey,
   });
-  if (res.status === 429 || res.status === 403) throw new JSearchQuotaError(`JSearch: ${res.status} quota or access refused`);
+  const quota = parseQuota(res.headers);
+  if (quota) await saveQuota("jsearch", quota);
+  if (res.status === 429 || res.status === 403) throw new SourcePausedError(`JSearch: ${res.status} quota or access refused`);
   if (!res.ok) throw new Error(`JSearch: ${res.status} ${res.statusText}`);
   const data = await res.json();
-  return Array.isArray(data.data) ? data.data : [];
+  const jobs = Array.isArray(data.data) ? data.data : [];
+  await writeCache(url.toString(), jobs, 24 * 3_600_000);
+  return jobs;
+}
+
+/**
+ * The API can exclude publishers itself, but only after counting the request,
+ * and it then drops jobs that a good site also lists.
+ */
+export function onlyOnExcludedSites(job: Record<string, unknown>): boolean {
+  const options = Array.isArray(job.apply_options) ? (job.apply_options as { publisher?: string }[]) : [];
+  const publishers = [job.job_publisher, ...options.map((o) => o?.publisher)].filter((p): p is string => typeof p === "string");
+  return publishers.length > 0 && publishers.every((p) => EXCLUDED_PUBLISHERS.some((x) => p.toLowerCase().includes(x)));
 }
 
 /** Map an API job to our shape, or null when a filter rejects it. */
@@ -185,6 +189,8 @@ async function parseJob(job: Record<string, unknown>, params: SearchParams): Pro
   if (job.job_is_expired === true) return null;
   const expiresAt = new Date(str(job.job_offer_expiration_datetime_utc));
   if (!isNaN(expiresAt.getTime()) && expiresAt < new Date()) return null;
+
+  if (onlyOnExcludedSites(job)) return null;
 
   const title = str(job.job_title);
   const description = await buildDescription(job);
@@ -232,7 +238,7 @@ function sleep(ms: number): Promise<void> {
 /** GET with one retry on 429/5xx (retries may count against the quota): honors Retry-After, else waits 2s. */
 async function fetchWithBackoff(url: string, headers: Record<string, string>, maxRetries = 1): Promise<Response> {
   for (let attempt = 0; ; attempt++) {
-    const res = await fetch(url, { headers, signal: AbortSignal.timeout(30000) });
+    const res = await fetch(url, { headers, signal: AbortSignal.timeout(30_000) });
     const retryable = res.status === 429 || res.status >= 500;
     if (!retryable || attempt >= maxRetries) return res;
     const retryAfter = Number(res.headers.get("retry-after"));

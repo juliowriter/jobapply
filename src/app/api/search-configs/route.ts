@@ -96,7 +96,7 @@ export async function POST(req: NextRequest) {
     minSalary: minSalary ?? null,
     maxSalary: maxSalary ?? null,
     salaryCurrency: salaryCurrency ? salaryCurrency.toUpperCase() : "USD",
-    sources: sources || { remotive: true, jsearch: true, weworkremotely: true },
+    sources: sources || { himalayas: true, jsearch: true, weworkremotely: true },
     excludeClearanceJobs: excludeClearanceJobs !== false,
     aiInstructions: aiInstructions || null,
     searchFrequencyHours: searchFrequencyHours || 12,

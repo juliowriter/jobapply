@@ -77,7 +77,7 @@ export default function PrivacyPolicyPage() {
             <li><strong>Anthropic</strong> (Claude API) - for resume and cover letter generation</li>
             <li><strong>OpenAI</strong> - for job matching evaluation</li>
             <li><strong>Stripe</strong> - for payment processing</li>
-            <li><strong>Job search APIs</strong> (JSearch, Remotive, WeWorkRemotely, Craigslist) - search queries only, no personal data</li>
+            <li><strong>Job search APIs</strong> (JSearch, Himalayas, We Work Remotely) - search queries only, no personal data</li>
           </ul>
 
           <h2 className="text-xl font-semibold mt-8">5. Cookies</h2>

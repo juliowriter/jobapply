@@ -3,7 +3,7 @@ import sanitizeHtml from "sanitize-html";
 /**
  * HTML sanitizers. Server-side only (sanitize-html pulls in postcss).
  *
- * - sanitizeJobHtml: third-party job descriptions (Remotive, WWR, ...) shown
+ * - sanitizeJobHtml: third-party job descriptions (Himalayas, WWR, ...) shown
  *   with dangerouslySetInnerHTML. No scripts, handlers, styles, iframes, images.
  * - sanitizeDocumentBody: resume/cover-letter body HTML (AI output + user
  *   edits) that is rendered in the editor and in Chromium for PDF export.

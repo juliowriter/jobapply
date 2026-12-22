@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { locationMatches, matchesSearchPreferences } from "@/services/job-search/location-filter";
 import { isBelowMinSalary, jobContentKey } from "@/services/job-search/job-rules";
 import {
-  planQueries, mapEmploymentType, extractSeniority, detectWorkType, MAX_REQUESTS_PER_SEARCH,
+  onlyOnExcludedSites, planQueries, mapEmploymentType, extractSeniority, detectWorkType, MAX_REQUESTS_PER_SEARCH,
 } from "@/services/job-search/sources/jsearch";
 
 describe("locationMatches", () => {
@@ -73,11 +73,16 @@ describe("JSearch", () => {
   });
   it("plans no city queries for remote-only users", () => {
     expect(planQueries({ ...base, jobTitles: ["Nurse"], locations: ["Orlando, FL"], workTypes: ["remote"] }))
-      .toEqual([{ query: "Nurse", remoteOnly: true }]);
+      .toEqual([{ query: "Nurse remote", remoteOnly: true }]);
+  });
+  it("drops jobs found only on excluded sites", () => {
+    expect(onlyOnExcludedSites({ job_publisher: "Jooble", apply_options: [{ publisher: "BeBee" }] })).toBe(true);
+    expect(onlyOnExcludedSites({ job_publisher: "Jooble", apply_options: [{ publisher: "LinkedIn" }] })).toBe(false);
+    expect(onlyOnExcludedSites({})).toBe(false);
   });
   it("reaches every title over successive days", () => {
     const seen = new Set<string>();
-    for (let day = 0; day < 15; day++) {
+    for (let day = 0; day < 30; day++) {
       for (const q of planQueries({ ...base, jobTitles: titles.slice(0, 15), locations: cities, workTypes: ["onsite"] }, day)) {
         titles.forEach((t) => { if (new RegExp(`${t}\\b`).test(q.query)) seen.add(t); });
       }

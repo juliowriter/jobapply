@@ -38,7 +38,7 @@ export function CheckListingsTab() {
           </li>
           <li className="flex gap-2">
             <CheckCircle2 className="h-4 w-4 text-green-500 shrink-0 mt-0.5" />
-            <span><strong>Source</strong> — Which platform the job was found on (e.g., Indeed, Remotive, WeWorkRemotely)</span>
+            <span><strong>Source</strong> — Which platform the job was found on (e.g., Indeed, LinkedIn)</span>
           </li>
           <li className="flex gap-2">
             <CheckCircle2 className="h-4 w-4 text-green-500 shrink-0 mt-0.5" />

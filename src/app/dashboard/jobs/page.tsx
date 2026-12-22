@@ -2,6 +2,8 @@
 
 import { useEffect, useState, useRef, Suspense } from "react";
 import Link from "next/link";
+import { formatSalary } from "@/lib/format-salary";
+import { SourceCredit } from "@/components/source-credit";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,6 +28,8 @@ const SEARCH_STEPS = [
 interface Job {
   id: number;
   source: string;
+  salaryPeriod?: string | null;
+  salaryCurrency?: string | null;
   sourceUrl: string;
   title: string;
   company: string;
@@ -75,6 +79,7 @@ function JobsPageContent() {
   const [hideApplied, setHideApplied] = useState(searchParams.get("hideApplied") === "true");
   const [showHidden, setShowHidden] = useState(searchParams.get("hidden") === "true");
   const [loading, setLoading] = useState(true);
+  const [searchNotice, setSearchNotice] = useState("");
   const [loadError, setLoadError] = useState(false);
   const isInitialized = useRef(false);
   const latestRequest = useRef(0);
@@ -280,10 +285,12 @@ function JobsPageContent() {
           // Aggregate results
           let totalNew = 0, totalAiApproved = 0, totalPending = 0;
           const errors = [...startErrors];
+          const notices = new Set<string>();
 
           for (const c of completed) {
             if (c.status === "completed" && c.result) {
               totalNew += c.result.totalNew || 0;
+              if (c.result.notice) notices.add(c.result.notice);
               totalAiApproved += c.result.aiApproved || 0;
               totalPending += c.result.aiPending || 0;
             } else if (c.status === "failed") {
@@ -306,6 +313,7 @@ function JobsPageContent() {
             setSearchResult(`noMatches:${totalNew}`);
           }
 
+          setSearchNotice(Array.from(notices).join(" "));
           setPage(1);
           fetchJobsRef.current(undefined, 1);
           window.dispatchEvent(new Event("credits-updated"));
@@ -335,6 +343,7 @@ function JobsPageContent() {
   async function runSearchConfig(configId: number) {
     setShowDropdown(false);
     setSearchRunning(true);
+    setSearchNotice("");
     setSearchResult(null);
     setSearchProgress("Starting search...");
     try {
@@ -502,14 +511,6 @@ function JobsPageContent() {
       setAddJobMessage({ type: "error", text: "Network error" });
     }
     setAddJobSubmitting(false);
-  }
-
-  function formatSalary(min: number | null, max: number | null): string {
-    if (!min && !max) return "";
-    const fmt = (n: number) => `$${(n / 1000).toFixed(0)}k`;
-    if (min && max) return `${fmt(min)} - ${fmt(max)}`;
-    if (min) return `${fmt(min)}+`;
-    return `Up to ${fmt(max!)}`;
   }
 
   function timeAgo(dateStr: string): string {
@@ -719,6 +720,12 @@ function JobsPageContent() {
       {loadError && (
         <div className="p-3 rounded-md text-sm bg-red-50 border border-red-200 text-red-800">
           Could not load your jobs. Please refresh the page.
+        </div>
+      )}
+
+      {searchNotice && !searchRunning && (
+        <div className="p-3 rounded-md text-sm bg-yellow-50 border border-yellow-200 text-yellow-800 dark:bg-yellow-950 dark:border-yellow-800 dark:text-yellow-200">
+          {searchNotice}
         </div>
       )}
 
@@ -953,7 +960,7 @@ function JobsPageContent() {
                       {(job.salaryMin || job.salaryMax) && (
                         <span className="flex items-center gap-1">
                           <DollarSign className="h-3 w-3 md:h-3.5 md:w-3.5" />
-                          {formatSalary(job.salaryMin, job.salaryMax)}
+                          {formatSalary(job.salaryMin, job.salaryMax, job.salaryCurrency, job.salaryPeriod)}
                         </span>
                       )}
                       <span className="flex items-center gap-1">
@@ -993,6 +1000,7 @@ function JobsPageContent() {
                     ) : job.publisher ? (
                       <Badge variant="outline" className="text-xs hidden sm:inline-flex">{job.publisher}</Badge>
                     ) : null}
+                    <SourceCredit source={job.source} url={job.sourceUrl} />
                     {job.sourceUrl && (
                       <a
                         href={job.sourceUrl}
