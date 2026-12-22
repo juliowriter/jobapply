@@ -12,6 +12,7 @@ const FEEDS = [
 
 export async function searchWeWorkRemotely(params: SearchParams): Promise<JobSearchResult[]> {
   const results: JobSearchResult[] = [];
+  let succeeded = 0;
   const parser = new XMLParser({ ignoreAttributes: false });
   const titleLower = params.jobTitles.map((t) => t.toLowerCase());
   const keywordsLower = params.keywords.map((k) => k.toLowerCase());
@@ -22,9 +23,13 @@ export async function searchWeWorkRemotely(params: SearchParams): Promise<JobSea
         headers: { "User-Agent": "JobApply/1.0" },
         signal: AbortSignal.timeout(30000),
       });
-      if (!res.ok) continue;
+      if (!res.ok) {
+        console.error(`WeWorkRemotely: HTTP ${res.status}`);
+        continue;
+      }
 
       const xml = await res.text();
+      succeeded++;
       const parsed = parser.parse(xml);
       const items = parsed?.rss?.channel?.item || [];
       const itemList = Array.isArray(items) ? items : [items];
@@ -80,6 +85,8 @@ export async function searchWeWorkRemotely(params: SearchParams): Promise<JobSea
     }
   }
 
+  // An outage must not look like "no jobs found"
+  if (succeeded === 0) throw new Error("WeWorkRemotely could not be reached");
   return results;
 }
 

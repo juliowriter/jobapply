@@ -97,6 +97,9 @@ export async function deductCredits(
   amount: number,
   description: string
 ): Promise<DeductResult> {
+  // A free action changes no row, which must not read as "insufficient credits"
+  if (amount <= 0) return { success: true };
+
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();

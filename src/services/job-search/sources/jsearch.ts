@@ -26,7 +26,7 @@ const SENIORITY_PREFIXES = new Set([
 /**
  * Deduplicate and optimize job titles to reduce redundant API calls.
  * "Senior Software Engineer" and "Staff Software Engineer" both become "Software Engineer".
- * Caps at 10 unique terms.
+ * Caps at 15 unique terms.
  */
 function deduplicateSearchTerms(jobTitles: string[]): string[] {
   if (jobTitles.length <= 5) return jobTitles;
@@ -53,178 +53,184 @@ function deduplicateSearchTerms(jobTitles: string[]): string[] {
   return optimized.slice(0, 15);
 }
 
+/** Most requests one search may spend. The plan's monthly quota is small and shared by every user. */
+export const MAX_REQUESTS_PER_SEARCH = 4;
+const MAX_TITLES_PER_QUERY = 5;
+
+export interface JSearchQuery {
+  query: string;
+  remoteOnly: boolean;
+}
+
 /**
- * Choose date_posted based on how recently the last search was run.
- * Repeat searches use narrower windows to find only truly new jobs faster.
+ * Turn titles and locations into at most MAX_REQUESTS_PER_SEARCH queries. Each
+ * request returns one page and costs one quota unit, so titles are combined
+ * with OR. Whatever doesn't fit is rotated in by `rotation` on later searches.
+ */
+export function planQueries(params: SearchParams, rotation = 0): JSearchQuery[] {
+  const titles = rotate(deduplicateSearchTerms(params.jobTitles).map((t) => t.replace(/["()]/g, " ").trim()).filter(Boolean), rotation);
+  if (titles.length === 0) return [];
+
+  const isRemote = (v: string) => v.toLowerCase() === "remote";
+  const physical = params.locations.filter((l) => !isRemote(l));
+  const wantsRemote = params.workTypes.some(isRemote) || params.locations.some(isRemote);
+  const onlyRemote = params.workTypes.length > 0 && params.workTypes.every(isRemote);
+
+  // "" = nationwide. Remote-only users don't need a query per city.
+  const places: { location: string; remoteOnly: boolean }[] = [];
+  if (wantsRemote || physical.length === 0) {
+    // With cities configured, nationwide on-site results would be filtered out anyway
+    places.push({ location: "", remoteOnly: onlyRemote || physical.length > 0 });
+  }
+  if (!onlyRemote) {
+    for (const location of rotate(physical, rotation)) places.push({ location, remoteOnly: false });
+  }
+
+  const used = places.slice(0, MAX_REQUESTS_PER_SEARCH);
+  const groupsPerPlace = Math.max(1, Math.floor(MAX_REQUESTS_PER_SEARCH / used.length));
+  const covered = titles.slice(0, groupsPerPlace * MAX_TITLES_PER_QUERY);
+  const groupSize = Math.ceil(covered.length / Math.min(groupsPerPlace, covered.length));
+
+  const queries: JSearchQuery[] = [];
+  for (const { location, remoteOnly } of used) {
+    for (let i = 0; i < covered.length; i += groupSize) {
+      const group = covered.slice(i, i + groupSize);
+      const what = group.length > 1 ? `(${group.join(" OR ")})` : group[0];
+      queries.push({ query: location ? `${what} in ${location}` : what, remoteOnly });
+    }
+  }
+  return queries;
+}
+
+function rotate<T>(items: T[], by: number): T[] {
+  if (items.length === 0) return items;
+  const n = by % items.length;
+  return [...items.slice(n), ...items.slice(0, n)];
+}
+
+/**
+ * Listings older than 15 days are dropped, and a request returns one page, so
+ * the widest useful window is a week. Repeat searches look at 3 days.
  */
 function getDatePosted(lastSearchedAt?: Date): string {
-  if (!lastSearchedAt) return "month"; // first search: wide net
-
-  const daysSince = (Date.now() - lastSearchedAt.getTime()) / (1000 * 60 * 60 * 24);
-  if (daysSince <= 3) return "3days";
-  if (daysSince <= 7) return "week";
-  return "month";
+  if (!lastSearchedAt) return "week";
+  const daysSince = (Date.now() - lastSearchedAt.getTime()) / 86_400_000;
+  return daysSince <= 3 ? "3days" : "week";
 }
 
 export async function searchJSearch(params: SearchParams): Promise<JobSearchResult[]> {
   const apiKey = process.env.JSEARCH_API_KEY;
-  if (!apiKey) {
-    console.warn("JSearch: No API key configured");
-    return [];
-  }
+  if (!apiKey) throw new Error("JSearch: no API key configured");
 
-  const optimizedTitles = deduplicateSearchTerms(params.jobTitles);
-  const wantsOnlyRemote = params.workTypes.length > 0
-    && params.workTypes.every((w) => w.toLowerCase() === "remote");
-
-  // Build location list for queries
-  const physicalLocations = params.locations.filter((l) => l.toLowerCase() !== "remote");
-  const wantsRemote = params.workTypes.some((w) => w.toLowerCase() === "remote")
-    || params.locations.some((l) => l.toLowerCase() === "remote");
-
-  // Always include a no-location query when user wants remote (national coverage)
-  const searchLocations: string[] = [];
-  if (wantsRemote || physicalLocations.length === 0) {
-    searchLocations.push(""); // no-location query for remote/national results
-  }
-  for (const loc of physicalLocations) {
-    searchLocations.push(loc);
-  }
-
+  const queries = planQueries(params, Math.floor(Date.now() / 86_400_000));
   const datePosted = getDatePosted(params.lastSearchedAt);
-  const firstPass = await runJSearchPass(apiKey, optimizedTitles, searchLocations, datePosted, wantsOnlyRemote, params);
+  console.log(`JSearch: ${queries.length} requests for ${params.jobTitles.length} titles, date_posted=${datePosted}`);
 
-  // If a narrow window returns nothing, widen once before giving up. Keeps repeat searches
-  // from silently emptying the JSearch pool when nothing posted in the last 3 days survives filters.
-  if (firstPass.length === 0 && datePosted === "3days") {
-    console.log("JSearch: 0 results in 3days window, widening to week");
-    return await runJSearchPass(apiKey, optimizedTitles, searchLocations, "week", wantsOnlyRemote, params);
-  }
-
-  return firstPass;
-}
-
-async function runJSearchPass(
-  apiKey: string,
-  optimizedTitles: string[],
-  searchLocations: string[],
-  datePosted: string,
-  wantsOnlyRemote: boolean,
-  params: SearchParams,
-): Promise<JobSearchResult[]> {
   const results: JobSearchResult[] = [];
   const seen = new Set<string>();
+  let succeeded = 0;
+  let lastError = "";
 
-  console.log(`JSearch: ${optimizedTitles.length} titles (from ${params.jobTitles.length}), date_posted=${datePosted}, ${searchLocations.length} locations`);
-
-  let consecutiveRateLimits = 0;
-  outer:
-  for (const title of optimizedTitles) {
-    for (const location of searchLocations) {
-      // Quota exhausted / sustained throttling: stop instead of burning time
-      if (consecutiveRateLimits >= 3) {
-        console.error("JSearch: rate limited repeatedly, stopping this run early");
-        break outer;
+  for (const [i, query] of Array.from(queries.entries())) {
+    if (i > 0) await sleep(1000);
+    try {
+      const jobs = await fetchJobs(apiKey, query, datePosted);
+      succeeded++;
+      for (const job of jobs) {
+        const jobId = String(job.job_id || "");
+        if (!jobId || seen.has(jobId)) continue;
+        seen.add(jobId);
+        const parsed = await parseJob(job, params);
+        if (parsed) results.push(parsed);
       }
-      try {
-        const query = location ? `${title} in ${location}` : title;
-        const url = new URL(BASE_URL);
-        url.searchParams.set("query", query);
-        url.searchParams.set("page", "1");
-        url.searchParams.set("num_pages", "5");
-        url.searchParams.set("date_posted", datePosted);
-        url.searchParams.set("country", "us");
-        url.searchParams.set("exclude_job_publishers", EXCLUDED_PUBLISHERS);
-
-        if (wantsOnlyRemote) {
-          url.searchParams.set("remote_jobs_only", "true");
-        }
-
-        const res = await fetchWithBackoff(url.toString(), {
-          "x-rapidapi-host": "jsearch.p.rapidapi.com",
-          "x-rapidapi-key": apiKey,
-        });
-
-        if (res.status === 429) {
-          consecutiveRateLimits++;
-          console.error(`JSearch error: 429 Too Many Requests (after retries)`);
-          continue;
-        }
-        consecutiveRateLimits = 0;
-        if (!res.ok) {
-          console.error(`JSearch error: ${res.status} ${res.statusText}`);
-          continue;
-        }
-
-        const data = await res.json();
-        const jobs = data.data || [];
-
-        for (const job of jobs) {
-          // Dedup across different search terms
-          const jobId = job.job_id || "";
-          if (seen.has(jobId)) continue;
-          seen.add(jobId);
-
-          // Skip expired listings
-          if (job.job_is_expired === true) continue;
-          if (job.job_offer_expiration_datetime_utc) {
-            const expiresAt = new Date(job.job_offer_expiration_datetime_utc);
-            if (!isNaN(expiresAt.getTime()) && expiresAt < new Date()) continue;
-          }
-
-          const description = await buildDescription(job);
-          // Excluded keywords use word-boundary match (see keyword-match.ts) so substrings like
-          // ".net" inside polyglot stack lists don't kill otherwise-relevant SE postings.
-          if (hasExcluded(`${job.job_title || ""} ${description}`, params.excludedKeywords)) continue;
-
-          // Hard filter: reject clearance, wrong field, non-tech roles
-          const rejection = shouldRejectJob(job.job_title || "", description, params.jobTitles, params.excludeClearanceJobs);
-          if (rejection.reject) continue;
-
-          // Prefer apply link from a trusted publisher in apply_options
-          const applyUrl = getBestApplyLink(job);
-
-          results.push({
-            source: "jsearch",
-            sourceId: job.job_id || `jsearch-${Date.now()}-${Math.random()}`,
-            sourceUrl: applyUrl,
-            title: job.job_title || "",
-            company: job.employer_name || "",
-            companyLogoUrl: job.employer_logo || undefined,
-            location: job.job_city
-              ? `${job.job_city}, ${job.job_state || ""} ${job.job_country || ""}`.trim()
-              : job.job_country || undefined,
-            workType: job.job_is_remote ? "remote" : "onsite",
-            employmentType: mapEmploymentType(job.job_employment_type),
-            description,
-            salaryMin: job.job_min_salary ? Math.round(job.job_min_salary) : undefined,
-            salaryMax: job.job_max_salary ? Math.round(job.job_max_salary) : undefined,
-            salaryCurrency: job.job_salary_currency || undefined,
-            salaryPeriod: mapSalaryPeriod(job.job_salary_period),
-            requiredSkills: extractSkills(job),
-            seniorityLevel: extractSeniority(job.job_title || ""),
-            postedAt: job.job_posted_at_datetime_utc ? new Date(job.job_posted_at_datetime_utc) : undefined,
-            rawData: job,
-          });
-        }
-
-        // Rate limit: 1 second between requests
-        await sleep(1000);
-      } catch (err) {
-        console.error(`JSearch error for "${title}" in "${location}":`, err);
-      }
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err);
+      console.error("JSearch request failed:", lastError);
+      if (err instanceof JSearchQuotaError) break;
     }
   }
 
+  // An outage must not look like "no jobs found"
+  if (queries.length > 0 && succeeded === 0) throw new Error(lastError || "JSearch failed");
   return results;
+}
+
+class JSearchQuotaError extends Error {}
+
+async function fetchJobs(apiKey: string, { query, remoteOnly }: JSearchQuery, datePosted: string): Promise<Record<string, unknown>[]> {
+  const url = new URL(BASE_URL);
+  url.searchParams.set("query", query);
+  url.searchParams.set("page", "1");
+  url.searchParams.set("num_pages", "1"); // every page is billed as a request
+  url.searchParams.set("date_posted", datePosted);
+  url.searchParams.set("country", "us");
+  url.searchParams.set("exclude_job_publishers", EXCLUDED_PUBLISHERS);
+  if (remoteOnly) url.searchParams.set("remote_jobs_only", "true");
+
+  const res = await fetchWithBackoff(url.toString(), {
+    "x-rapidapi-host": "jsearch.p.rapidapi.com",
+    "x-rapidapi-key": apiKey,
+  });
+  if (res.status === 429 || res.status === 403) throw new JSearchQuotaError(`JSearch: ${res.status} quota or access refused`);
+  if (!res.ok) throw new Error(`JSearch: ${res.status} ${res.statusText}`);
+  const data = await res.json();
+  return Array.isArray(data.data) ? data.data : [];
+}
+
+/** Map an API job to our shape, or null when a filter rejects it. */
+async function parseJob(job: Record<string, unknown>, params: SearchParams): Promise<JobSearchResult | null> {
+  const str = (v: unknown) => (typeof v === "string" ? v : "");
+  const num = (v: unknown) => (typeof v === "number" && v > 0 ? Math.round(v) : undefined);
+
+  if (job.job_is_expired === true) return null;
+  const expiresAt = new Date(str(job.job_offer_expiration_datetime_utc));
+  if (!isNaN(expiresAt.getTime()) && expiresAt < new Date()) return null;
+
+  const title = str(job.job_title);
+  const description = await buildDescription(job);
+  // Word-boundary match (see keyword-match.ts): ".net" inside a stack list must not reject a job
+  if (hasExcluded(`${title} ${description}`, params.excludedKeywords)) return null;
+  if (shouldRejectJob(title, description, params.jobTitles, params.excludeClearanceJobs).reject) return null;
+
+  const place = [str(job.job_city), str(job.job_state)].filter(Boolean).join(", ");
+  const postedAt = new Date(str(job.job_posted_at_datetime_utc));
+  return {
+    source: "jsearch",
+    sourceId: str(job.job_id),
+    sourceUrl: getBestApplyLink(job),
+    title,
+    company: str(job.employer_name),
+    companyLogoUrl: str(job.employer_logo) || undefined,
+    location: `${place} ${str(job.job_country)}`.trim() || undefined,
+    workType: detectWorkType(job.job_is_remote === true, title, description),
+    employmentType: mapEmploymentType(job.job_employment_types ?? job.job_employment_type),
+    description,
+    salaryMin: num(job.job_min_salary),
+    salaryMax: num(job.job_max_salary),
+    salaryCurrency: str(job.job_salary_currency).slice(0, 3) || undefined,
+    salaryPeriod: mapSalaryPeriod(str(job.job_salary_period)),
+    requiredSkills: extractSkills(job),
+    seniorityLevel: extractSeniority(title),
+    postedAt: isNaN(postedAt.getTime()) ? undefined : postedAt,
+    rawData: job,
+  };
+}
+
+/** The API only says remote or not; hybrid roles have to be read from the text. */
+export function detectWorkType(isRemote: boolean, title: string, description: string): JobSearchResult["workType"] {
+  if (isRemote) return "remote";
+  if (/\bhybrid\b/i.test(title)) return "hybrid";
+  return /\bhybrid[\s-]+(work|role|position|schedule|model|remote|office|environment|arrangement|opportunity)|\b(work|position|role|schedule|location|workplace)( type| model| arrangement)?( is|:)? hybrid\b/i.test(description)
+    ? "hybrid"
+    : "onsite";
 }
 
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-/** GET with retry on 429/5xx: honors Retry-After, else exponential backoff (2s, 4s, 8s). */
-async function fetchWithBackoff(url: string, headers: Record<string, string>, maxRetries = 3): Promise<Response> {
+/** GET with one retry on 429/5xx (retries may count against the quota): honors Retry-After, else waits 2s. */
+async function fetchWithBackoff(url: string, headers: Record<string, string>, maxRetries = 1): Promise<Response> {
   for (let attempt = 0; ; attempt++) {
     const res = await fetch(url, { headers, signal: AbortSignal.timeout(30000) });
     const retryable = res.status === 429 || res.status >= 500;
@@ -261,23 +267,24 @@ function getBestApplyLink(job: Record<string, unknown>): string {
   return defaultLink;
 }
 
-function mapEmploymentType(type: string): JobSearchResult["employmentType"] {
-  if (!type) return "unknown";
-  const t = type.toUpperCase();
-  if (t === "FULLTIME" || t === "FULL_TIME") return "full_time";
-  if (t === "PARTTIME" || t === "PART_TIME") return "part_time";
-  if (t === "CONTRACTOR" || t === "CONTRACT") return "contract";
-  if (t === "INTERN") return "internship";
+/** Accepts the API's list (["FULLTIME"]) or its label ("Full-time", "Full-time and Contractor"). */
+export function mapEmploymentType(value: unknown): JobSearchResult["employmentType"] {
+  const t = (Array.isArray(value) ? String(value[0] ?? "") : String(value ?? "")).toUpperCase().replace(/[^A-Z]/g, "");
+  if (t.startsWith("FULLTIME")) return "full_time";
+  if (t.startsWith("PARTTIME")) return "part_time";
+  if (t.startsWith("CONTRACT")) return "contract";
+  if (t.startsWith("INTERN")) return "internship";
   return "unknown";
 }
 
 function mapSalaryPeriod(period: string): JobSearchResult["salaryPeriod"] {
-  if (!period) return undefined;
   const p = period.toUpperCase();
-  if (p === "YEAR" || p === "YEARLY" || p === "ANNUAL") return "yearly";
-  if (p === "MONTH" || p === "MONTHLY") return "monthly";
-  if (p === "HOUR" || p === "HOURLY") return "hourly";
-  return "yearly";
+  if (p.startsWith("MONTH")) return "monthly";
+  if (p.startsWith("WEEK")) return "weekly";
+  if (p.startsWith("DAY") || p === "DAILY") return "daily";
+  if (p.startsWith("HOUR")) return "hourly";
+  if (p.startsWith("YEAR") || p === "ANNUAL") return "yearly";
+  return undefined;
 }
 
 /**
@@ -338,15 +345,15 @@ function extractSkills(job: Record<string, unknown>): string[] {
   return highlights.Qualifications.filter((q) => q.length <= 100).slice(0, 10);
 }
 
-function extractSeniority(title: string): string {
-  const t = title.toLowerCase();
-  if (t.includes("staff")) return "staff";
-  if (t.includes("principal")) return "principal";
-  if (t.includes("lead")) return "lead";
-  if (t.includes("senior") || t.includes("sr")) return "senior";
-  if (t.includes("junior") || t.includes("jr")) return "junior";
-  if (t.includes("director")) return "director";
-  if (t.includes("vp") || t.includes("vice president")) return "vp";
-  if (t.includes("cto")) return "cto";
+export function extractSeniority(title: string): string {
+  const has = (words: string) => new RegExp(`\\b(${words})\\b`, "i").test(title);
+  if (has("staff")) return "staff";
+  if (has("principal")) return "principal";
+  if (has("cto|chief technology officer")) return "cto";
+  if (has("vp|vice president")) return "vp";
+  if (has("director")) return "director";
+  if (has("lead")) return "lead";
+  if (has("senior|sr")) return "senior";
+  if (has("junior|jr")) return "junior";
   return "mid";
 }

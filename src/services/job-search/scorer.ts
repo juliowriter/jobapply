@@ -88,7 +88,7 @@ export function scoreJob(
   else if (seniorityScore <= 10) reasons.push("Seniority level may not match experience");
 
   // --- Work type (15 points) ---
-  if (profile.preferredWorkType) {
+  if (profile.preferredWorkType && profile.preferredWorkType !== "any") {
     if (job.workType === profile.preferredWorkType) {
       score += 15;
       reasons.push("Work type matches preference");

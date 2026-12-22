@@ -68,13 +68,13 @@ export function RunSearchTab() {
           Search Credit Costs
         </h3>
         <p className="text-sm text-muted-foreground">
-          Searches use a tiered credit system based on how many <strong>new</strong> jobs are found (duplicates don&apos;t count):
+          Searches use a tiered credit system based on how many <strong>new jobs match your profile</strong>. Jobs you already have and jobs the AI filters out don&apos;t count:
         </p>
         <div className="rounded-lg border bg-slate-50 p-4">
           <table className="text-sm w-full">
             <thead>
               <tr className="text-left text-muted-foreground">
-                <th className="pb-2 font-medium">New Jobs Found</th>
+                <th className="pb-2 font-medium">New Matching Jobs</th>
                 <th className="pb-2 font-medium">Credits Used</th>
               </tr>
             </thead>
@@ -93,7 +93,7 @@ export function RunSearchTab() {
         <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800 flex gap-2">
           <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
           <span>
-            You need at least <strong>{getRateCredits("job_search")} credits</strong> to start a search (this is a pre-check). The actual cost is determined after the search completes based on results found. If fewer than 3 new jobs are found, the search is completely free.
+            You need at least <strong>{getRateCredits("job_search")} credits</strong> to start a search (this is a pre-check). The actual cost is determined after the search completes based on how many new jobs match. If fewer than {tiers.find((t) => t.credits > 0)?.minJobs ?? 3} match, the search is completely free.
           </span>
         </div>
       </section>

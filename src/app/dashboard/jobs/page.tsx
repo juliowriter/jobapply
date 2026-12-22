@@ -75,7 +75,10 @@ function JobsPageContent() {
   const [hideApplied, setHideApplied] = useState(searchParams.get("hideApplied") === "true");
   const [showHidden, setShowHidden] = useState(searchParams.get("hidden") === "true");
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const isInitialized = useRef(false);
+  const latestRequest = useRef(0);
+  const fetchJobsRef = useRef<(searchOverride?: string, pageOverride?: number) => void>(() => {});
 
   // Search runner state
   const [configs, setConfigs] = useState<SearchConfig[]>([]);
@@ -156,6 +159,8 @@ function JobsPageContent() {
     setShowHidden(false);
     setPage(1);
     router.replace(pathname, { scroll: false });
+    // A text-only search changes no effect dependency, so nothing else would refetch
+    if (search && page === 1 && activeFilterLabels.length === 1) fetchJobs("", 1);
   }
 
   useEffect(() => {
@@ -195,10 +200,10 @@ function JobsPageContent() {
     } catch {}
   }
 
-  async function fetchJobs(searchOverride?: string) {
+  async function fetchJobs(searchOverride?: string, pageOverride?: number) {
     setLoading(true);
     const params = new URLSearchParams({
-      page: String(page),
+      page: String(pageOverride ?? page),
       limit: "30",
       search: searchOverride ?? search,
       sortBy: "discovered_at",
@@ -211,23 +216,37 @@ function JobsPageContent() {
     if (hideApplied) params.set("hideApplied", "true");
     if (showHidden) params.set("showHidden", "true");
 
-    const res = await fetch(`/api/jobs?${params}`);
-    const data = await res.json();
-    setJobs(data.jobs);
-    setTotal(data.total);
-    setTotalPages(data.totalPages);
-    setLoading(false);
+    // Only the latest request may update the list (filters can change meanwhile)
+    const requestId = ++latestRequest.current;
+    try {
+      const res = await fetch(`/api/jobs?${params}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (requestId !== latestRequest.current) return;
+      setJobs(data.jobs || []);
+      setTotal(data.total || 0);
+      setTotalPages(data.totalPages || 1);
+      setLoadError(false);
+    } catch {
+      if (requestId === latestRequest.current) setLoadError(true);
+    } finally {
+      if (requestId === latestRequest.current) setLoading(false);
+    }
   }
+  // Polling outlives the render that started it, so it calls the current version
+  useEffect(() => {
+    fetchJobsRef.current = fetchJobs;
+  });
 
   function handleSearch(e: React.FormEvent) {
     e.preventDefault();
-    setPage(1);
-    fetchJobs();
+    if (page === 1) fetchJobs(undefined, 1);
+    else setPage(1); // the page effect fetches
     router.replace(getFilterUrl(1), { scroll: false });
   }
 
   // Start polling for search status
-  function startPolling(configIds: number[]) {
+  function startPolling(configIds: number[], startErrors: string[] = []) {
     if (pollingRef.current) clearInterval(pollingRef.current);
 
     pollingRef.current = setInterval(async () => {
@@ -239,6 +258,7 @@ function JobsPageContent() {
         // Check if any of our configs are still running
         const tracked = statuses.filter((s: { configId: number }) => configIds.includes(s.configId));
         const running = tracked.filter((s: { status: string }) => s.status === "running");
+        // "idle" = acknowledged in another tab; a missing config was deleted. Neither will ever complete.
         const completed = tracked.filter((s: { status: string }) => s.status === "completed" || s.status === "failed");
 
         // Update progress text with source-level detail
@@ -251,32 +271,43 @@ function JobsPageContent() {
         }
 
         // All done?
-        if (running.length === 0 && completed.length === configIds.length) {
+        if (running.length === 0) {
           if (pollingRef.current) clearInterval(pollingRef.current);
           pollingRef.current = null;
           setSearchRunning(false);
           setSearchProgress("");
 
           // Aggregate results
-          let totalNew = 0, totalAiApproved = 0;
+          let totalNew = 0, totalAiApproved = 0, totalPending = 0;
+          const errors = [...startErrors];
 
           for (const c of completed) {
             if (c.status === "completed" && c.result) {
               totalNew += c.result.totalNew || 0;
               totalAiApproved += c.result.aiApproved || 0;
+              totalPending += c.result.aiPending || 0;
+            } else if (c.status === "failed") {
+              errors.push(`${c.name}: ${c.result?.error || "Search failed"}`);
             }
           }
 
-          if (totalNew === 0) {
+          const failedNote = errors.length > 0 ? ` (${errors.join("; ")})` : "";
+          if (totalAiApproved > 0) {
+            setSearchResult(`Search complete: ${totalAiApproved} new job${totalAiApproved !== 1 ? "s" : ""} added to your list${failedNote}`);
+          } else if (errors.length > 0) {
+            setSearchResult(`Error: ${errors.join("; ")}`);
+          } else if (completed.length === 0) {
+            setSearchResult(null);
+          } else if (totalPending > 0) {
+            setSearchResult(`Error: ${totalPending} new job${totalPending !== 1 ? "s" : ""} could not be reviewed by the AI yet. They will be checked for free on your next search.`);
+          } else if (totalNew === 0) {
             setSearchResult("noResults");
-          } else if (totalAiApproved > 0) {
-            setSearchResult(`Search complete: ${totalAiApproved} new job${totalAiApproved !== 1 ? "s" : ""} added to your list`);
           } else {
             setSearchResult(`noMatches:${totalNew}`);
           }
 
           setPage(1);
-          fetchJobs();
+          fetchJobsRef.current(undefined, 1);
           window.dispatchEvent(new Event("credits-updated"));
 
           // Clear search status on the configs
@@ -322,7 +353,7 @@ function JobsPageContent() {
         setSearchProgress("");
       }
     } catch {
-      setSearchResult("Search failed to start");
+      setSearchResult("Error: Search failed to start");
       setSearchRunning(false);
       setSearchProgress("");
     }
@@ -335,6 +366,7 @@ function JobsPageContent() {
     setSearchProgress("Starting searches...");
 
     const configIds: number[] = [];
+    const errors: string[] = [];
     for (const config of configs) {
       try {
         const res = await fetch("/api/jobs/search", {
@@ -344,14 +376,19 @@ function JobsPageContent() {
         });
         if (res.ok || res.status === 409) {
           configIds.push(config.id);
+        } else {
+          const data = await res.json().catch(() => ({}));
+          errors.push(`${config.name}: ${data.error || "Failed to start"}`);
         }
-      } catch {}
+      } catch {
+        errors.push(`${config.name}: Failed to start`);
+      }
     }
 
     if (configIds.length > 0) {
-      startPolling(configIds);
+      startPolling(configIds, errors);
     } else {
-      setSearchResult("Failed to start any searches");
+      setSearchResult(`Error: ${errors.join("; ") || "Failed to start any searches"}`);
       setSearchRunning(false);
       setSearchProgress("");
     }
@@ -679,6 +716,12 @@ function JobsPageContent() {
         </Card>
       )}
 
+      {loadError && (
+        <div className="p-3 rounded-md text-sm bg-red-50 border border-red-200 text-red-800">
+          Could not load your jobs. Please refresh the page.
+        </div>
+      )}
+
       {/* Search progress banner */}
       {searchRunning && searchProgress && (
         <div className="flex items-center gap-2 p-3 rounded-md text-sm bg-blue-50 border border-blue-200 text-blue-800">
@@ -698,7 +741,7 @@ function JobsPageContent() {
             <div className="flex items-start gap-2">
               <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
               <div>
-                <span className="font-medium">Search complete — no new jobs found.</span>
+                <span className="font-medium">Search complete: no new jobs found.</span>
                 <span className="block mt-1">
                   Try widening your search by adding more job titles or adjusting filters.{" "}
                   <Link href="/dashboard/search-configs" className="underline font-medium">Edit Search Configs</Link>
@@ -709,7 +752,7 @@ function JobsPageContent() {
             <div className="flex items-start gap-2">
               <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
               <div>
-                <span className="font-medium">Search complete — {searchResult.split(":")[1]} jobs found, but none matched your profile well enough.</span>
+                <span className="font-medium">Search complete: {searchResult.split(":")[1]} jobs found, but none matched your profile well enough.</span>
                 <span className="block mt-1">
                   Try adjusting your search config, reviewing your{" "}
                   <button onClick={() => { setShowDismissReasons(true); fetchDismissReasons(); }} className="underline font-medium">AI Filters</button>

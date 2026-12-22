@@ -1,8 +1,10 @@
 "use client";
 
 import { User, Upload, Star, Briefcase, GraduationCap, Lightbulb, CheckCircle2, AlertCircle } from "lucide-react";
+import { useCreditRates } from "@/hooks/use-credit-rates";
 
 export function CreateProfileTab() {
+  const { getRateCredits } = useCreditRates();
   return (
     <div className="space-y-6">
       <div>
@@ -49,7 +51,7 @@ export function CreateProfileTab() {
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800 flex gap-2">
           <Lightbulb className="h-4 w-4 shrink-0 mt-0.5" />
           <span>
-            <strong>Tip:</strong> Resume import costs 3 credits, but it&apos;s <strong>free during onboarding</strong> (when you first sign up). Take advantage of this!
+            <strong>Tip:</strong> Resume import costs {getRateCredits("resume_import")} credits, but it&apos;s <strong>free during onboarding</strong> (when you first sign up). Take advantage of this!
           </span>
         </div>
       </section>

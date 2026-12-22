@@ -7,6 +7,9 @@ const pool = mysql.createPool({
   user: process.env.DB_USER || "root",
   password: process.env.DB_PASSWORD || "",
   database: process.env.DB_NAME || "jobapply",
+  // affectedRows must mean "rows changed". With mysql2's default FOUND_ROWS an
+  // upsert that changes nothing reports 1, the same as a new insert.
+  flags: ["-FOUND_ROWS"],
   waitForConnections: true,
   connectionLimit: 10,
   // Fail fast instead of piling up requests forever if the DB is unreachable

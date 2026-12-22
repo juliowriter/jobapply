@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { jobListings, applications } from "@/lib/schema";
-import { eq, desc, and, like, or, sql, isNotNull, isNull, not } from "drizzle-orm";
+import { eq, desc, and, like, or, sql, isNotNull, isNull, inArray, notInArray } from "drizzle-orm";
 import { parseJson } from "@/lib/json-parse";
 import { UnsafeUrlError } from "@/lib/safe-url";
 import { fetchPageContent } from "@/lib/fetch-page";
@@ -17,6 +17,8 @@ import { parseBody } from "@/lib/validate";
 // AI-extracted values are untrusted: anything outside the DB enum would fail the insert
 const WORK_TYPES = ["remote", "hybrid", "onsite", "unknown"] as const;
 const EMPLOYMENT_TYPES = ["full_time", "part_time", "contract", "freelance", "internship", "unknown"] as const;
+/** Every other status means the user has applied, whatever happened next */
+const NOT_YET_APPLIED = ["interested", "resume_generated"] as const;
 const SALARY_PERIODS = ["hourly", "daily", "weekly", "monthly", "yearly"] as const;
 
 function pickEnum<T extends string, F extends T | null>(value: unknown, allowed: readonly T[], fallback: F): T | F {
@@ -94,11 +96,11 @@ export async function GET(req: NextRequest) {
   }
 
   if (appliedOnly) {
-    conditions.push(eq(applications.status, "applied"));
+    conditions.push(notInArray(applications.status, [...NOT_YET_APPLIED]));
   }
 
   if (hideApplied) {
-    conditions.push(or(isNull(applications.status), not(eq(applications.status, "applied")))!);
+    conditions.push(or(isNull(applications.status), inArray(applications.status, [...NOT_YET_APPLIED]))!);
   }
 
   const where = conditions.length > 0 ? and(...conditions) : undefined;

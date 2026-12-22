@@ -162,7 +162,7 @@ export default function CreditRatesPage() {
         </CardHeader>
         <CardContent>
           <p className="text-xs text-muted-foreground mb-4">
-            Search cost is determined by how many new jobs are found. Define the tiers below.
+            Search cost is determined by how many new jobs the AI approves. Define the tiers below.
           </p>
           <div className="space-y-2">
             <div className="grid grid-cols-4 gap-2 text-xs font-medium text-muted-foreground px-1">

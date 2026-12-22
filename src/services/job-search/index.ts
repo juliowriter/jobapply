@@ -1,7 +1,7 @@
 import { sanitizeJobHtml } from "@/lib/sanitize";
 import { db } from "@/lib/db";
 import { jobListings, searchConfigs, searchRuns, users } from "@/lib/schema";
-import { eq, sql, and } from "drizzle-orm";
+import { eq, sql, and, gte } from "drizzle-orm";
 import { JobSearchResult, SearchParams } from "./types";
 import { searchRemotive } from "./sources/remotive";
 import { searchJSearch } from "./sources/jsearch";
@@ -11,6 +11,7 @@ import { decodeHtmlEntities } from "@/lib/html-entities";
 import { cleanDescriptionText, cleanDescriptionHtml } from "@/lib/clean-description";
 import { matchesSearchPreferences } from "./location-filter";
 import { shouldRejectJob } from "./hard-filters";
+import { isBelowMinSalary, jobContentKey } from "./job-rules";
 import { scoreUnscored } from "./scorer";
 import { evaluateWithAI } from "./ai-judge";
 import { getCreditCost, deductCredits, getSearchCreditCost } from "@/lib/credits";
@@ -39,6 +40,7 @@ export interface SearchResult {
   totalNew: number;
   aiApproved: number;
   aiRejected: number;
+  aiPending: number;
   creditsCharged?: number;
   sourceBreakdown: { source: string; found: number; new: number; status: string; error?: string }[];
 }
@@ -59,12 +61,16 @@ export async function runSearch(searchConfigId: number, userId: number): Promise
     keywords: parseJson<string[]>(config.keywords, []),
     excludedKeywords: parseJson<string[]>(config.excludedKeywords, []),
     excludeClearanceJobs: config.excludeClearanceJobs,
+    minSalary: config.minSalary,
+    salaryCurrency: config.salaryCurrency,
     lastSearchedAt: config.lastSearchedAt ? new Date(config.lastSearchedAt) : undefined,
   };
 
   let totalFound = 0;
-  let totalNew = 0;
+  const newJobIds = new Set<number>();
   const sourceBreakdown: SearchResult["sourceBreakdown"] = [];
+
+  const knownJobs = await loadKnownJobs(userId);
 
   // Respect config's sources field — only run enabled sources
   const configuredSources = parseJson<Record<string, boolean>>(config.sources, {});
@@ -86,7 +92,9 @@ export async function runSearch(searchConfigId: number, userId: number): Promise
     try {
       const sourceFn = SOURCES[sourceName];
       const results = await sourceFn(params);
-      const jobsNew = await insertJobs(results, config.id, userId, params, sourceName);
+      const newIds = await insertJobs(results, config.id, userId, params, sourceName, knownJobs);
+      const jobsNew = newIds.length;
+      newIds.forEach((id) => newJobIds.add(id));
 
       const duration = Date.now() - startTime;
       await db
@@ -125,7 +133,6 @@ export async function runSearch(searchConfigId: number, userId: number): Promise
   for (const r of results) {
     if (r.status === "fulfilled") {
       totalFound += r.value.found;
-      totalNew += r.value.new;
     }
   }
 
@@ -140,21 +147,32 @@ export async function runSearch(searchConfigId: number, userId: number): Promise
   // Layer 3: AI Judge evaluates remaining jobs
   let aiApproved = 0;
   let aiRejected = 0;
+  let aiPending = 0;
   try {
     const aiResult = await evaluateWithAI(userId);
-    aiApproved = aiResult.approved;
-    aiRejected = aiResult.rejected;
+    // Only this run's jobs count (and are charged), not a backlog judged along the way
+    aiApproved = aiResult.approved.filter((id) => newJobIds.has(id)).length;
+    aiRejected = aiResult.rejected.filter((id) => newJobIds.has(id)).length;
+    aiPending = aiResult.pending.filter((id) => newJobIds.has(id)).length;
   } catch (err) {
     console.error("AI Judge error:", err);
   }
 
-  // Update last searched timestamp
-  await db
-    .update(searchConfigs)
-    .set({ lastSearchedAt: new Date() })
-    .where(eq(searchConfigs.id, searchConfigId));
+  // JSearch narrows its date window from lastSearchedAt, so don't advance it when
+  // JSearch (or everything) failed: the next search would skip the missed days.
+  const jsearchFailed = sourceBreakdown.some((s) => s.source === "jsearch" && s.status === "failed");
+  if (!jsearchFailed && sourceBreakdown.some((s) => s.status === "completed")) {
+    await db
+      .update(searchConfigs)
+      .set({ lastSearchedAt: new Date() })
+      .where(eq(searchConfigs.id, searchConfigId));
+  }
 
-  return { totalFound, totalNew, aiApproved, aiRejected, sourceBreakdown };
+  if (sourceBreakdown.length > 0 && sourceBreakdown.every((s) => s.status === "failed")) {
+    throw new Error("All job sources failed");
+  }
+
+  return { totalFound, totalNew: newJobIds.size, aiApproved, aiRejected, aiPending, sourceBreakdown };
 }
 
 // ---------------------------------------------------------------------------
@@ -203,12 +221,12 @@ async function runSearchBackgroundInner(searchConfigId: number, userId: number, 
   try {
     const result = await runSearch(searchConfigId, userId);
 
-    // Charge credits (cost depends on how many new jobs were found)
+    // Charge credits (cost depends on how many new jobs the AI approved)
     if (!isAdmin) {
-      const cost = await getSearchCreditCost(result.totalNew);
+      const cost = await getSearchCreditCost(result.aiApproved);
       let charged = 0;
       if (cost > 0) {
-        const deduction = await deductCredits(userId, cost, `Job search (${result.totalNew} new jobs)`);
+        const deduction = await deductCredits(userId, cost, `Job search (${result.aiApproved} matching jobs)`);
         if (deduction.success) {
           charged = cost;
         } else {
@@ -217,7 +235,7 @@ async function runSearchBackgroundInner(searchConfigId: number, userId: number, 
           const [u] = await db.select({ credits: users.credits }).from(users).where(eq(users.id, userId)).limit(1);
           const available = Math.min(cost, Math.max(0, u?.credits ?? 0));
           if (available > 0) {
-            const partial = await deductCredits(userId, available, `Job search (${result.totalNew} new jobs, partial charge)`);
+            const partial = await deductCredits(userId, available, `Job search (${result.aiApproved} matching jobs, partial charge)`);
             if (partial.success) charged = available;
           }
           console.warn(`Search credit charge short for user ${userId}: cost ${cost}, charged ${charged}`);
@@ -292,14 +310,37 @@ async function runSearchBackgroundInner(searchConfigId: number, userId: number, 
   }
 }
 
+/** Content keys of the user's existing listings → "source:sourceId" of the first one. */
+async function loadKnownJobs(userId: number): Promise<Map<string, string>> {
+  const rows = await db
+    .select({
+      source: jobListings.source,
+      sourceId: jobListings.sourceId,
+      title: jobListings.title,
+      company: jobListings.company,
+      workType: jobListings.workType,
+      location: jobListings.location,
+    })
+    .from(jobListings)
+    // Older listings may be a genuine re-opening of the role
+    .where(and(eq(jobListings.userId, userId), gte(jobListings.discoveredAt, new Date(Date.now() - 60 * 86_400_000))));
+  const known = new Map<string, string>();
+  for (const r of rows) {
+    const key = jobContentKey(r.title, r.company, r.workType, r.location);
+    if (!known.has(key)) known.set(key, `${r.source}:${r.sourceId}`);
+  }
+  return known;
+}
+
 async function insertJobs(
   jobs: JobSearchResult[],
   searchConfigId: number,
   userId: number,
   params: SearchParams,
   sourceName: string,
-): Promise<number> {
-  let newCount = 0;
+  knownJobs: Map<string, string>,
+): Promise<number[]> {
+  const newIds: number[] = [];
   let filtered = 0;
   const maxAge = MAX_AGE_DAYS[sourceName] ?? DEFAULT_MAX_AGE_DAYS;
   const cutoffDate = new Date(Date.now() - maxAge * 24 * 60 * 60 * 1000);
@@ -307,7 +348,7 @@ async function insertJobs(
 
   for (const job of jobs) {
     // Cap results per source
-    if (newCount >= maxResultsPerSource) break;
+    if (newIds.length >= maxResultsPerSource) break;
 
     // Skip listings older than the source-specific max age
     if (job.postedAt && job.postedAt < cutoffDate) continue;
@@ -325,13 +366,30 @@ async function insertJobs(
       continue;
     }
 
+    if (isBelowMinSalary(job, params.minSalary, params.salaryCurrency)) {
+      filtered++;
+      continue;
+    }
+
+    // Same job already listed, under another source or a reposted ID. Claimed
+    // before the await because sources insert concurrently.
+    const sourceId = String(job.sourceId).slice(0, 500);
+    const ownKey = `${job.source}:${sourceId}`;
+    const contentKey = jobContentKey(decodeHtmlEntities(job.title), decodeHtmlEntities(job.company), job.workType, job.location);
+    const knownAs = knownJobs.get(contentKey);
+    if (knownAs && knownAs !== ownKey) {
+      filtered++;
+      continue;
+    }
+    knownJobs.set(contentKey, ownKey);
+
     try {
       const result = await db
         .insert(jobListings)
         .values({
           userId,
           source: job.source,
-          sourceId: String(job.sourceId).slice(0, 500),
+          sourceId,
           sourceUrl: (job.sourceUrl || "").slice(0, 2000),
           title: decodeHtmlEntities(job.title).slice(0, 500),
           company: decodeHtmlEntities(job.company).slice(0, 300),
@@ -360,10 +418,10 @@ async function insertJobs(
           },
         });
 
-      // affectedRows: 1 = new insert, 2 = existing row updated (duplicate)
-      const affectedRows = Number(result[0].affectedRows);
-      if (affectedRows === 1) {
-        newCount++;
+      // 1 = inserted, 2 = existing row updated, 0 = existing row unchanged.
+      // Relies on FOUND_ROWS being off (src/lib/db.ts).
+      if (Number(result[0].affectedRows) === 1) {
+        newIds.push(Number(result[0].insertId));
       }
     } catch (err) {
       // Duplicate or other error - skip
@@ -374,8 +432,8 @@ async function insertJobs(
   }
 
   if (filtered > 0) {
-    console.log(`Location/workType filter (${sourceName}): ${filtered} jobs filtered out`);
+    console.log(`Pre-insert filters (${sourceName}): ${filtered} jobs filtered out`);
   }
 
-  return newCount;
+  return newIds;
 }

@@ -3,7 +3,7 @@ import { requireAuth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { generatedDocuments, applications, jobListings } from "@/lib/schema";
 import { eq, and } from "drizzle-orm";
-import { buildSafeDocumentHtml, type DocType } from "@/lib/document-html";
+import { buildSafeDocumentHtml, documentHtmlToText, type DocType } from "@/lib/document-html";
 import { pdfDownloadUrl, deletePdfFile } from "@/lib/pdf-storage";
 import { parseId } from "@/lib/validate";
 
@@ -73,8 +73,14 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
 
   await db
     .update(generatedDocuments)
-    .set({ contentHtml: buildSafeDocumentHtml(contentHtml, doc.docType as DocType) })
+    // The existing PDF shows the old text, so it must not stay downloadable
+    .set({
+      contentHtml: buildSafeDocumentHtml(contentHtml, doc.docType as DocType),
+      contentText: documentHtmlToText(contentHtml),
+      pdfPath: null,
+    })
     .where(eq(generatedDocuments.id, doc.id));
+  deletePdfFile(doc.pdfPath);
 
   return NextResponse.json({ success: true });
 }

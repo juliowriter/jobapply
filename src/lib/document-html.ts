@@ -1,5 +1,6 @@
 import { RESUME_CSS } from "@/lib/resume-style";
 import { sanitizeDocumentBody } from "@/lib/sanitize";
+import { decodeHtmlEntities } from "@/lib/html-entities";
 
 /**
  * Generated documents are stored as full HTML documents. The <head>/<style>
@@ -40,4 +41,18 @@ ${bodyContent}
 /** Sanitize any (possibly full-document) HTML and rewrap with server-side CSS. */
 export function buildSafeDocumentHtml(html: string, docType: DocType): string {
   return wrapDocumentHtml(sanitizeDocumentBody(extractBodyContent(html)), docType);
+}
+
+/** Plain text of a document, one line per block element. */
+export function documentHtmlToText(html: string): string {
+  return decodeHtmlEntities(
+    sanitizeDocumentBody(extractBodyContent(html))
+      .replace(/<li[^>]*>/gi, "- ")
+      .replace(/<br\s*\/?>|<hr\s*\/?>|<\/(p|h[1-6]|li|div)>/gi, "\n")
+      .replace(/<[^>]*>/g, "")
+  )
+    .replace(/[^\S\n]+/g, " ")
+    .replace(/ *\n */g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }

@@ -51,18 +51,21 @@ export async function POST(req: NextRequest) {
     // Atomically claim the config: only one request can flip it to "running".
     // A DB status of "running" with no live search in this process means the
     // previous run was interrupted by a restart, so it may be reclaimed.
+    const isStale = config.searchStatus === "running";
     const [claim] = await db
       .update(searchConfigs)
       .set({ searchStatus: "running", searchResult: null })
       .where(and(
         eq(searchConfigs.id, configId),
         eq(searchConfigs.userId, auth.userId),
-        config.searchStatus === "running"
+        isStale
           ? eq(searchConfigs.searchStatus, "running")
           : or(isNull(searchConfigs.searchStatus), ne(searchConfigs.searchStatus, "running")),
       ));
 
-    if (Number(claim.affectedRows) !== 1 || !claimSearchSlot(configId)) {
+    // Reclaiming a stale "running" row may change nothing (affectedRows 0); there
+    // the synchronous in-process slot is what guarantees a single winner.
+    if ((!isStale && Number(claim.affectedRows) !== 1) || !claimSearchSlot(configId)) {
       return NextResponse.json({ error: "Search already running", status: "running", searchConfigId }, { status: 409 });
     }
 

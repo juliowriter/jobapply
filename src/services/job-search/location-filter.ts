@@ -141,29 +141,56 @@ export function matchesSearchPreferences(
   return true;
 }
 
+const NAME_TO_ABBREV = new Map(Object.entries(STATE_ABBREVS).map(([abbr, name]) => [name, abbr]));
+
+function hasWords(text: string, words: string): boolean {
+  const escaped = words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}($|[^\\p{L}\\p{N}])`, "u").test(text);
+}
+
+/** States named in a job location. Abbreviations count only in address position ("Austin, TX 78701 US"). */
+function statesIn(loc: string): Set<string> {
+  // Names contained in other names, so "west virginia" isn't also "virginia"
+  const text = loc.replace(/washington,?\s+d\.?c\.?(?=$|[^\p{L}])/gu, "district of columbia");
+  const states = new Set<string>();
+  for (const [name, abbr] of Array.from(NAME_TO_ABBREV.entries())) {
+    if (!hasWords(text, name)) continue;
+    if (name === "virginia" && !hasWords(text.replace(/west virginia/g, ""), name)) continue;
+    if (name === "washington" && text.includes("district of columbia")) continue;
+    states.add(abbr);
+  }
+  const abbrevs = text.match(/(?:^|[,\s])[a-z]{2}(?=\s*(?:$|[,()]|\d{5}|usa?\b|united states))/g) || [];
+  for (const raw of abbrevs) {
+    const abbr = raw.replace(/[^a-z]/g, "").toUpperCase();
+    if (STATE_ABBREVS[abbr]) states.add(abbr);
+  }
+  return states;
+}
+
+/** "Orlando, FL", "Dallas texas" or "Florida" → city and state. */
+function parseUserLocation(userLoc: string): { city: string; state: string | null } {
+  const text = userLoc.toLowerCase().replace(/[,.]+/g, " ").replace(/\s+(usa?|united states)$/, "").replace(/\s+/g, " ").trim();
+  for (const [name, abbr] of Array.from(NAME_TO_ABBREV.entries()).sort((a, b) => b[0].length - a[0].length)) {
+    if (text === name) return { city: "", state: abbr };
+    if (text.endsWith(` ${name}`)) return { city: text.slice(0, -name.length).trim(), state: abbr };
+  }
+  const last = text.split(" ").pop() || "";
+  const abbr = last.toUpperCase();
+  if (last.length === 2 && STATE_ABBREVS[abbr]) return { city: text.slice(0, -2).trim(), state: abbr };
+  return { city: text, state: null };
+}
+
 /**
- * Check if a job location string matches a user's preferred location.
+ * Check if a job location matches a user's preferred location: the same state,
+ * or the same city when either side doesn't say which state.
  * e.g., "Orlando, Florida US" matches "Orlando, FL"
  */
-function locationMatches(jobLoc: string, userLoc: string): boolean {
-  // Parse user location: "Orlando, FL" → city="orlando", state="fl"
-  const parts = userLoc.split(",").map((p) => p.trim());
-  const city = parts[0];
-  const stateRaw = parts[1] || "";
+export function locationMatches(jobLoc: string, userLoc: string): boolean {
+  const job = jobLoc.toLowerCase();
+  if (/^(us|usa|united states)$/.test(userLoc.toLowerCase().replace(/\./g, "").trim())) return isUSApplicable(jobLoc);
 
-  // City match
-  if (city && jobLoc.includes(city)) return true;
-
-  // State abbreviation match: "FL" → check for "fl" or "florida"
-  if (stateRaw) {
-    const stateUpper = stateRaw.toUpperCase().replace(/[^A-Z]/g, "");
-    if (STATE_ABBREVS[stateUpper]) {
-      const stateFull = STATE_ABBREVS[stateUpper];
-      if (jobLoc.includes(stateFull) || jobLoc.includes(stateUpper.toLowerCase())) return true;
-    }
-    // Direct match (e.g., user typed "Florida")
-    if (jobLoc.includes(stateRaw)) return true;
-  }
-
-  return false;
+  const { city, state } = parseUserLocation(userLoc);
+  const jobStates = statesIn(job);
+  if (state && jobStates.size > 0) return jobStates.has(state);
+  return !!city && hasWords(job, city);
 }

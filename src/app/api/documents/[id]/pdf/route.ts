@@ -5,7 +5,7 @@ import { requireAuth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { generatedDocuments, applications } from "@/lib/schema";
 import { eq, and } from "drizzle-orm";
-import { buildSafeDocumentHtml, type DocType } from "@/lib/document-html";
+import { buildSafeDocumentHtml, documentHtmlToText, type DocType } from "@/lib/document-html";
 import { withBrowser } from "@/lib/browser";
 import { parseId } from "@/lib/validate";
 import { PDF_DIR, ensurePdfDir, resolvePdfFile, pdfDownloadUrl, deletePdfFile } from "@/lib/pdf-storage";
@@ -76,7 +76,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
       html = buildSafeDocumentHtml(body.contentHtml, docType);
       await db
         .update(generatedDocuments)
-        .set({ contentHtml: html })
+        .set({ contentHtml: html, contentText: documentHtmlToText(html) })
         .where(eq(generatedDocuments.id, doc.id));
     }
   } catch {

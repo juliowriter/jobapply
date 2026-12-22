@@ -64,6 +64,7 @@ export default function JobDetailPage() {
   const { getRateCredits } = useCreditRates();
   const [job, setJob] = useState<Job | null>(null);
   const [generating, setGenerating] = useState<string | null>(null);
+  const [notFound, setNotFound] = useState(false);
   const [message, setMessage] = useState("");
   const [customInstructions, setCustomInstructions] = useState("");
   const [showDismissForm, setShowDismissForm] = useState(false);
@@ -89,6 +90,8 @@ export default function JobDetailPage() {
     const res = await fetch(`/api/jobs/${params.id}`);
     if (res.ok) {
       setJob(await res.json());
+    } else {
+      setNotFound(true);
     }
   }
 
@@ -131,9 +134,7 @@ export default function JobDetailPage() {
   }
 
   async function generateDocument(type: "resume" | "cover_letter") {
-    if (!job?.application) {
-      await createApplication();
-    }
+    // The API creates the application if there isn't one yet
     setGenerating(type);
     setMessage("");
 
@@ -144,6 +145,7 @@ export default function JobDetailPage() {
         body: JSON.stringify({
           jobListingId: job!.id,
           docType: type,
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
           ...(customInstructions.trim() && { customInstructions: customInstructions.trim() }),
         }),
       });
@@ -162,27 +164,30 @@ export default function JobDetailPage() {
         setMessage(`Error: ${data.error}`);
       }
     } catch {
-      setMessage("Generation failed. Check that your Claude API key is configured.");
+      setMessage("Generation failed. Please check your connection and try again.");
     }
     setGenerating(null);
     fetchJob();
   }
 
   async function hideJob(reason?: string) {
-    await fetch(`/api/jobs/${params.id}`, {
+    const res = await fetch(`/api/jobs/${params.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ isHidden: true, dismissReason: reason || null }),
     });
+    if (!res.ok) return setMessage("Error: Could not hide this job");
     router.back();
   }
 
   async function deleteJob() {
     if (!confirm("Delete this job listing and all related applications/documents?")) return;
-    await fetch(`/api/jobs/${params.id}`, { method: "DELETE" });
+    const res = await fetch(`/api/jobs/${params.id}`, { method: "DELETE" });
+    if (!res.ok) return setMessage("Error: Could not delete this job");
     router.back();
   }
 
+  if (notFound && !job) return <p className="text-muted-foreground">This job could not be found. It may have been deleted.</p>;
   if (!job) return <div className="animate-pulse">Loading...</div>;
 
   const salary = formatSalary(job.salaryMin, job.salaryMax, job.salaryCurrency);

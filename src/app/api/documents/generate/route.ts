@@ -9,8 +9,7 @@ import { eq, and, asc, desc } from "drizzle-orm";
 import Anthropic from "@anthropic-ai/sdk";
 import { parseJson } from "@/lib/json-parse";
 import { checkCredits, deductCredits, addCredits, getCreditCost } from "@/lib/credits";
-import { buildSafeDocumentHtml } from "@/lib/document-html";
-import { sanitizeDocumentBody } from "@/lib/sanitize";
+import { buildSafeDocumentHtml, documentHtmlToText } from "@/lib/document-html";
 
 const GENERATION_MODEL = "claude-sonnet-5-5";
 
@@ -18,7 +17,7 @@ export async function POST(req: NextRequest) {
   const auth = await requireAuth(req);
   if (auth instanceof NextResponse) return auth;
 
-  let body: { jobListingId?: unknown; docType?: unknown; customInstructions?: unknown };
+  let body: { jobListingId?: unknown; docType?: unknown; customInstructions?: unknown; timeZone?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -29,6 +28,8 @@ export async function POST(req: NextRequest) {
   const customInstructions = typeof body.customInstructions === "string"
     ? body.customInstructions.slice(0, 5000)
     : undefined;
+
+  const today = formatToday(body.timeZone);
 
   if (!Number.isInteger(jobListingId) || jobListingId <= 0 || (docType !== "resume" && docType !== "cover_letter")) {
     return NextResponse.json({ error: "Valid jobListingId and docType (resume | cover_letter) required" }, { status: 400 });
@@ -163,8 +164,8 @@ export async function POST(req: NextRequest) {
     };
 
     const prompt = docType === "resume"
-      ? buildResumePrompt(profileData, jobData, customInstructions)
-      : buildCoverLetterPrompt(profileData, jobData, customInstructions);
+      ? buildResumePrompt(profileData, jobData, today, customInstructions)
+      : buildCoverLetterPrompt(profileData, jobData, today, customInstructions);
 
     // SDK retries 408/409/429/5xx (incl. 529 overloaded) with backoff
     const client = new Anthropic({ apiKey, maxRetries: 3, timeout: 180_000 });
@@ -222,7 +223,7 @@ export async function POST(req: NextRequest) {
       applicationId: app.id,
       docType,
       contentHtml: html,
-      contentText: sanitizeDocumentBody(generatedText),
+      contentText: documentHtmlToText(generatedText),
       modelUsed: response.model || GENERATION_MODEL,
       tokensUsed: response.usage?.output_tokens || 0,
       version,
@@ -231,7 +232,7 @@ export async function POST(req: NextRequest) {
     const docId = Number(docResult[0].insertId);
 
     // Update application status
-    if (app.status === "interested") {
+    if (docType === "resume" && app.status === "interested") {
       await db
         .update(applications)
         .set({ status: "resume_generated" })
@@ -273,6 +274,16 @@ export async function POST(req: NextRequest) {
 
 class GenerationError extends Error {}
 
+/** Today's date where the user is; the server runs in UTC. */
+function formatToday(timeZone: unknown): string {
+  const opts: Intl.DateTimeFormatOptions = { year: "numeric", month: "long", day: "numeric" };
+  try {
+    return new Date().toLocaleDateString("en-US", { ...opts, timeZone: typeof timeZone === "string" ? timeZone : "America/New_York" });
+  } catch {
+    return new Date().toLocaleDateString("en-US", { ...opts, timeZone: "America/New_York" });
+  }
+}
+
 /** Remove a ```html ... ``` wrapper if the model added one */
 function stripCodeFences(text: string): string {
   const trimmed = text.trim();
@@ -280,7 +291,7 @@ function stripCodeFences(text: string): string {
   return m ? m[1] : trimmed;
 }
 
-function buildResumePrompt(profile: Record<string, unknown>, job: Record<string, unknown>, customInstructions?: string): string {
+function buildResumePrompt(profile: Record<string, unknown>, job: Record<string, unknown>, today: string, customInstructions?: string): string {
   const customSection = customInstructions?.trim()
     ? `\n\nADDITIONAL INSTRUCTIONS FROM CANDIDATE:\n${customInstructions.trim()}\nNote: Follow these instructions while still respecting the critical rules above. You may include information mentioned here even if it's not in the profile data, as the candidate is explicitly providing it.\n`
     : "";
@@ -303,7 +314,7 @@ CRITICAL RULES - DO NOT VIOLATE:
 - Do NOT add buzzwords, certifications, or technologies the candidate has not listed.
 - The "Languages" section must come ONLY from the candidate's languages list. Format each entry as "Language Name (Level)" with the level capitalized, e.g. "English (Fluent)". If the candidate's languages list is empty, OMIT the Languages section entirely - do not invent languages.
 
-TODAY'S DATE: ${new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })}
+TODAY'S DATE: ${today}
 
 CANDIDATE PROFILE:
 ${JSON.stringify(profile, null, 2)}
@@ -319,7 +330,7 @@ Start with the candidate's name as h1, then a contact info paragraph (email, pho
 Immediately after the contact paragraph, output a centered bold line with the target job title using exactly: <p style="text-align:center"><strong>Applying for: TITLE</strong></p> where TITLE is the value of the "title" field from the TARGET JOB block above. Then proceed with the section headings in the order specified.`;
 }
 
-function buildCoverLetterPrompt(profile: Record<string, unknown>, job: Record<string, unknown>, customInstructions?: string): string {
+function buildCoverLetterPrompt(profile: Record<string, unknown>, job: Record<string, unknown>, today: string, customInstructions?: string): string {
   const customSection = customInstructions?.trim()
     ? `\n\nADDITIONAL INSTRUCTIONS FROM CANDIDATE:\n${customInstructions.trim()}\nNote: Follow these instructions while still respecting the critical rules above. You may include information mentioned here even if it's not in the profile data, as the candidate is explicitly providing it.\n`
     : "";
@@ -341,7 +352,7 @@ CRITICAL RULES:
 - Focus the letter on the candidate's ACTUAL strongest matches with the job requirements.
 - Never fabricate projects, achievements, or expertise.
 
-TODAY'S DATE: ${new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })}
+TODAY'S DATE: ${today}
 
 CANDIDATE PROFILE:
 ${JSON.stringify(profile, null, 2)}

@@ -66,7 +66,8 @@ export default function SearchConfigsPage() {
 
   async function fetchConfigs() {
     const res = await fetch("/api/search-configs");
-    setConfigs(await res.json());
+    if (res.ok) setConfigs(await res.json());
+    else setSearchResult("Error: Could not load your searches. Please refresh the page.");
   }
 
   const fetchSuggestions = useCallback((titles: string) => {
@@ -112,6 +113,9 @@ export default function SearchConfigsPage() {
     if (res.ok) {
       resetForm();
       fetchConfigs();
+    } else {
+      const data = await res.json().catch(() => ({}));
+      setSearchResult(`Error: ${data.error || "Could not save the search"}`);
     }
   }
 
@@ -135,16 +139,18 @@ export default function SearchConfigsPage() {
   }
 
   async function deleteConfig(id: number) {
-    await fetch(`/api/search-configs/${id}`, { method: "DELETE" });
+    const res = await fetch(`/api/search-configs/${id}`, { method: "DELETE" });
+    if (!res.ok) setSearchResult("Error: Could not delete the search");
     fetchConfigs();
   }
 
   async function toggleActive(config: SearchConfig) {
-    await fetch(`/api/search-configs/${config.id}`, {
+    const res = await fetch(`/api/search-configs/${config.id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...config, isActive: !config.isActive }),
+      body: JSON.stringify({ isActive: !config.isActive }),
     });
+    if (!res.ok) setSearchResult("Error: Could not update the search");
     fetchConfigs();
   }
 
@@ -161,10 +167,17 @@ export default function SearchConfigsPage() {
     pollingRef.current = setInterval(async () => {
       try {
         const res = await fetch(`/api/jobs/search/status?configId=${configId}`);
-        if (!res.ok) return;
-        const status = await res.json();
+        if (!res.ok && res.status !== 404) return;
+        const status = res.ok ? await res.json() : { status: "idle" };
 
-        if (status.status === "running") {
+        if (status.status === "idle") {
+          // Acknowledged in another tab, or the search was deleted: nothing left to wait for
+          if (pollingRef.current) clearInterval(pollingRef.current);
+          pollingRef.current = null;
+          setSearchingId(null);
+          setSearchProgress("");
+          fetchConfigs();
+        } else if (status.status === "running") {
           setSearchProgress("Searching...");
         } else if (status.status === "completed" || status.status === "failed") {
           if (pollingRef.current) clearInterval(pollingRef.current);
@@ -231,7 +244,7 @@ export default function SearchConfigsPage() {
         setSearchProgress("");
       }
     } catch {
-      setSearchResult("Search failed to start");
+      setSearchResult("Error: Search failed to start");
       setSearchingId(null);
       setSearchProgress("");
     }

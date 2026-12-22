@@ -1,6 +1,6 @@
 import { db } from "@/lib/db";
-import { users, skills, jobListings, searchConfigs } from "@/lib/schema";
-import { eq, and, sql, desc, isNotNull, notLike } from "drizzle-orm";
+import { users, skills, jobListings, searchConfigs, applications } from "@/lib/schema";
+import { eq, and, or, ne, like, sql, desc, isNull, isNotNull, notLike, notExists } from "drizzle-orm";
 import { parseJson } from "@/lib/json-parse";
 
 interface JobForReview {
@@ -258,95 +258,82 @@ async function callOpenAI(prompt: string): Promise<AIVerdict[]> {
   }
 }
 
-/**
- * Process a batch of jobs through the AI Judge.
- * Returns counts of evaluated, approved, rejected.
- */
+const PENDING_PREFIX = "[AI-pending]";
+
+interface BatchResult {
+  approved: number[];
+  rejected: number[];
+  pending: number[];
+}
+
+/** Process a batch of jobs through the AI Judge. Returns the job IDs per outcome. */
 async function processBatch(
   userId: number,
   profile: CandidateProfile,
   batch: JobForReview[],
   aiInstructions: string | null,
   dismissalReasons: string[],
-): Promise<{ evaluated: number; approved: number; rejected: number }> {
-  let evaluated = 0;
-  let approved = 0;
-  let rejected = 0;
+): Promise<BatchResult> {
+  const approved: number[] = [];
+  const rejected: number[] = [];
 
-  const prompt = buildPrompt(profile, batch, { aiInstructions, dismissalReasons });
+  // One retry, for the jobs still missing a verdict (API error or partial answer)
+  let remaining = batch;
+  for (let attempt = 0; attempt < 2 && remaining.length > 0; attempt++) {
+    let verdicts: AIVerdict[];
+    try {
+      verdicts = await callOpenAI(buildPrompt(profile, remaining, { aiInstructions, dismissalReasons }));
+    } catch (err) {
+      console.error(`AI Judge batch error (attempt ${attempt + 1}):`, err);
+      continue;
+    }
 
-  try {
-    const verdicts = await callOpenAI(prompt);
-
+    const judged = new Set<number>();
     for (const verdict of verdicts) {
-      const job = batch.find((j) => j.id === verdict.id);
-      if (!job) continue;
+      const job = remaining.find((j) => j.id === verdict.id);
+      if (!job || judged.has(job.id)) continue;
+      judged.add(job.id);
 
       const updates: Record<string, unknown> = {
         matchScore: String(verdict.score),
         matchReasoning: `[AI] ${verdict.reason}`,
+        isHidden: false, // a job left pending by an earlier run becomes visible now
       };
 
       if (!verdict.relevant) {
         updates.isHidden = true;
         updates.matchReasoning = `[AI-rejected] ${verdict.reason}`;
-        rejected++;
+        rejected.push(job.id);
       } else {
-        approved++;
+        approved.push(job.id);
       }
 
       await db
         .update(jobListings)
         .set(updates)
         .where(and(eq(jobListings.id, job.id), eq(jobListings.userId, userId)));
-
-      evaluated++;
     }
-
-    // Handle jobs in batch that didn't get a verdict — mark as pending for retry
-    for (const job of batch) {
-      if (!verdicts.find((v) => v.id === job.id)) {
-        await db
-          .update(jobListings)
-          .set({
-            matchReasoning: `[AI-pending] No verdict in this batch, will retry`,
-          })
-          .where(eq(jobListings.id, job.id));
-        evaluated++;
-      }
-    }
-  } catch (err) {
-    console.error(`AI Judge batch error:`, err);
-    // On API failure, leave jobs visible rather than hiding them
-    // They will be picked up for re-evaluation on the next search run
-    for (const job of batch) {
-      await db
-        .update(jobListings)
-        .set({
-          matchReasoning: `[AI-pending] Evaluation failed, will retry`,
-        })
-        .where(eq(jobListings.id, job.id));
-    }
+    remaining = remaining.filter((j) => !judged.has(j.id));
   }
 
-  return { evaluated, approved, rejected };
+  // No verdict: hide until the next search retries it (fail-safe, see decisions.md)
+  for (const job of remaining) {
+    await db
+      .update(jobListings)
+      .set({ isHidden: true, matchReasoning: `${PENDING_PREFIX} No verdict yet, will retry on the next search` })
+      .where(and(eq(jobListings.id, job.id), eq(jobListings.userId, userId)));
+  }
+
+  return { approved, rejected, pending: remaining.map((j) => j.id) };
 }
 
 /**
  * Evaluate jobs using AI (OpenAI gpt-6-luna).
  * Groups jobs by searchConfigId to apply per-config AI instructions.
  * Includes user's dismissal reasons for learning from feedback.
+ * Never touches jobs the user added or already has an application for.
  */
-export async function evaluateWithAI(userId: number): Promise<{
-  evaluated: number;
-  approved: number;
-  rejected: number;
-}> {
-  const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey) {
-    console.warn("AI Judge: OPENAI_API_KEY not configured, skipping AI evaluation");
-    return { evaluated: 0, approved: 0, rejected: 0 };
-  }
+export async function evaluateWithAI(userId: number): Promise<BatchResult> {
 
   const dismissalReasons = await getDismissalReasons(userId);
 
@@ -368,7 +355,15 @@ export async function evaluateWithAI(userId: number): Promise<{
     .where(
       and(
         eq(jobListings.userId, userId),
-        eq(jobListings.isHidden, false),
+        ne(jobListings.source, "manual"),
+        notExists(
+          db.select({ one: sql`1` }).from(applications).where(eq(applications.jobListingId, jobListings.id))
+        ),
+        // Visible unjudged jobs, plus hidden ones an earlier run left pending
+        or(
+          eq(jobListings.isHidden, false),
+          and(like(jobListings.matchReasoning, `${PENDING_PREFIX}%`), isNull(jobListings.dismissReason)),
+        ),
         // Filter BEFORE the limit: otherwise a user with 200+ already-judged
         // visible jobs would never get new jobs evaluated
         isNotNull(jobListings.matchScore),
@@ -385,7 +380,7 @@ export async function evaluateWithAI(userId: number): Promise<{
 
   if (needsReview.length === 0) {
     console.log("AI Judge: No jobs need review");
-    return { evaluated: 0, approved: 0, rejected: 0 };
+    return { approved: [], rejected: [], pending: [] };
   }
 
   console.log(`AI Judge: Evaluating ${needsReview.length} jobs...`);
@@ -411,9 +406,7 @@ export async function evaluateWithAI(userId: number): Promise<{
     }
   }
 
-  let evaluated = 0;
-  let approved = 0;
-  let rejected = 0;
+  const total: BatchResult = { approved: [], rejected: [], pending: [] };
 
   // Process each config group with its own scoped profile
   const BATCH_SIZE = 5;
@@ -424,9 +417,9 @@ export async function evaluateWithAI(userId: number): Promise<{
     for (let i = 0; i < groupJobs.length; i += BATCH_SIZE) {
       const batch = groupJobs.slice(i, i + BATCH_SIZE);
       const result = await processBatch(userId, profile, batch, aiInstructions, dismissalReasons);
-      evaluated += result.evaluated;
-      approved += result.approved;
-      rejected += result.rejected;
+      total.approved.push(...result.approved);
+      total.rejected.push(...result.rejected);
+      total.pending.push(...result.pending);
 
       // Small delay between API calls
       if (i + BATCH_SIZE < groupJobs.length) {
@@ -435,6 +428,6 @@ export async function evaluateWithAI(userId: number): Promise<{
     }
   }
 
-  console.log(`AI Judge: Evaluated ${evaluated} jobs — ${approved} approved, ${rejected} rejected`);
-  return { evaluated, approved, rejected };
+  console.log(`AI Judge: ${total.approved.length} approved, ${total.rejected.length} rejected, ${total.pending.length} pending`);
+  return total;
 }

@@ -41,6 +41,7 @@ export default function CreditsPage() {
   const [plans, setPlans] = useState<Plan[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [buying, setBuying] = useState<number | null>(null);
+  const [buyError, setBuyError] = useState(false);
   const [rates, setRates] = useState<CreditRate[]>([]);
   const [tiers, setTiers] = useState<SearchTier[]>([]);
 
@@ -50,7 +51,14 @@ export default function CreditsPage() {
   useEffect(() => {
     fetchCredits();
     fetchRates();
-  }, []);
+    if (!success) return;
+    // Credits arrive through Stripe's webhook, usually just after the redirect
+    const timers = [3000, 8000, 20000].map((ms) => setTimeout(() => {
+      fetchCredits();
+      window.dispatchEvent(new Event("credits-updated"));
+    }, ms));
+    return () => timers.forEach(clearTimeout);
+  }, [success]);
 
   async function fetchCredits() {
     const res = await fetch("/api/credits");
@@ -85,6 +93,7 @@ export default function CreditsPage() {
 
   async function handleBuy(planId: number) {
     setBuying(planId);
+    setBuyError(false);
     try {
       const res = await fetch("/api/stripe/checkout", {
         method: "POST",
@@ -94,15 +103,17 @@ export default function CreditsPage() {
       if (res.ok) {
         const { url } = await res.json();
         window.location.href = url;
+      } else {
+        setBuyError(true);
       }
     } catch {
-      // error
+      setBuyError(true);
     }
     setBuying(null);
   }
 
   function formatPrice(cents: number) {
-    return `$${(cents / 100).toFixed(0)}`;
+    return `$${(cents / 100).toFixed(cents % 100 === 0 ? 0 : 2)}`;
   }
 
   function typeBadgeVariant(type: string) {
@@ -122,7 +133,12 @@ export default function CreditsPage() {
 
       {success && (
         <div className="p-4 rounded-md bg-green-50 border border-green-200 text-green-800 text-sm">
-          Payment successful! Your credits have been added.
+          Payment successful! Your credits will appear here within a few seconds.
+        </div>
+      )}
+      {buyError && (
+        <div className="p-4 rounded-md bg-red-50 border border-red-200 text-red-800 text-sm">
+          Could not open the payment page. Please try again.
         </div>
       )}
       {canceled && (
@@ -174,7 +190,7 @@ export default function CreditsPage() {
             </div>
           </div>
           <p className="text-xs text-muted-foreground mt-3">
-            Search costs vary based on the number of new jobs found. Searches with few results are free.
+            Search costs vary based on the number of new jobs that match your profile. Jobs you already have, and jobs the AI filters out, are never charged.
             Credit rates may be adjusted periodically. Current rates apply at the time of each action.
           </p>
         </CardContent>

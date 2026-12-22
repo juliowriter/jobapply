@@ -34,6 +34,7 @@ function extractSearchTerms(jobTitles: string[]): string[] {
 
 export async function searchRemotive(params: SearchParams): Promise<JobSearchResult[]> {
   const results: JobSearchResult[] = [];
+  let succeeded = 0;
   const seen = new Set<string>();
 
   const searchTerms = extractSearchTerms(params.jobTitles);
@@ -51,9 +52,13 @@ export async function searchRemotive(params: SearchParams): Promise<JobSearchRes
         signal: AbortSignal.timeout(30000),
       });
 
-      if (!res.ok) continue;
+      if (!res.ok) {
+        console.error(`Remotive: HTTP ${res.status}`);
+        continue;
+      }
 
       const data = await res.json();
+      succeeded++;
       const jobs = data.jobs || [];
 
       for (const job of jobs) {
@@ -98,6 +103,8 @@ export async function searchRemotive(params: SearchParams): Promise<JobSearchRes
     }
   }
 
+  // An outage must not look like "no jobs found"
+  if (succeeded === 0) throw new Error("Remotive could not be reached");
   return results;
 }
 

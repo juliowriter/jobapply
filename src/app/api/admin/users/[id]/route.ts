@@ -3,7 +3,7 @@ import { requireAdmin } from "@/lib/admin-auth";
 import { db, pool } from "@/lib/db";
 import { users, creditTransactions, fraudFlags, signupSignals } from "@/lib/schema";
 import { and, eq, desc } from "drizzle-orm";
-import { addCredits, grantSignupBonus, grantReferralBonus } from "@/lib/credits";
+import { addCredits, grantSignupBonus, grantReferralBonus, hasReceivedSignupBonus } from "@/lib/credits";
 import { calculateAccountScore } from "@/lib/account-score";
 import { deletePdfFile } from "@/lib/pdf-storage";
 
@@ -172,7 +172,8 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
           .where(and(eq(users.id, userId), eq(users.emailVerified, false)))
       : [{ affectedRows: 0 }];
 
-    if (u && Number(verifyResult.affectedRows) === 1) {
+    // Only the first verification pays bonuses (an email change resets emailVerified)
+    if (u && Number(verifyResult.affectedRows) === 1 && !(await hasReceivedSignupBonus(userId))) {
       // Grant signup bonus
       await grantSignupBonus(userId, !!u.referredById);
 

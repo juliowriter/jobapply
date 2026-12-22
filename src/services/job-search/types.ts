@@ -27,5 +27,7 @@ export interface SearchParams {
   keywords: string[];
   excludedKeywords: string[];
   excludeClearanceJobs?: boolean;
+  minSalary?: number | null;
+  salaryCurrency?: string;
   lastSearchedAt?: Date;
 }

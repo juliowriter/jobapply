@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Plus, Trash2, Save, Pencil, X, Upload } from "lucide-react";
 import Link from "next/link";
 import { ProgressSteps } from "@/components/ui/progress-steps";
+import { useCreditRates } from "@/hooks/use-credit-rates";
 
 const RESUME_IMPORT_STEPS = [
   { label: "Reading PDF", duration: 5000 },
@@ -111,6 +112,7 @@ const LANGUAGE_LEVELS = [
 ];
 
 export default function ProfilePage() {
+  const { getRateCredits } = useCreditRates();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [skills, setSkills] = useState<Skill[]>([]);
   const [experience, setExperience] = useState<Experience[]>([]);
@@ -451,7 +453,7 @@ export default function ProfilePage() {
         className="-mt-3"
       />
       <p className="text-xs text-muted-foreground -mt-4">
-        Upload a PDF resume to auto-fill your profile, skills, experience, and education. Costs 3 credits.
+        Upload a PDF resume to auto-fill your profile, skills, experience, and education. Costs {getRateCredits("resume_import")} credits.
       </p>
 
       {/* Personal Info */}
