@@ -28,6 +28,7 @@ interface Profile {
   githubUrl: string;
   portfolioUrl: string;
   professionalSummary: string;
+  writingSample: string | null;
   currentTitle: string;
   yearsExperience: number;
   willingToRelocate: boolean;
@@ -65,6 +66,16 @@ interface Education {
   endDate: string | null;
   description: string | null;
 }
+
+interface Certification {
+  id: number;
+  name: string;
+  issuingOrg: string | null;
+  issueDate: string | null;
+  expiryDate: string | null;
+}
+
+const EMPTY_CERT = { name: "", issuingOrg: "", issueDate: "", expiryDate: "" };
 
 interface Language {
   id: number;
@@ -118,6 +129,8 @@ export default function ProfilePage() {
   const [experience, setExperience] = useState<Experience[]>([]);
   const [education, setEducation] = useState<Education[]>([]);
   const [languages, setLanguages] = useState<Language[]>([]);
+  const [certifications, setCertifications] = useState<Certification[]>([]);
+  const [newCert, setNewCert] = useState(EMPTY_CERT);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [importing, setImporting] = useState(false);
@@ -162,7 +175,7 @@ export default function ProfilePage() {
         return [];
       }
     };
-    const [p, sk, ex, ed, la] = await Promise.all([
+    const [p, sk, ex, ed, la, ce] = await Promise.all([
       apiFetch<Profile>("/api/profile").catch((err) => {
         setMessage(`Failed: ${errorMessage(err, "Couldn't load your profile.")}`);
         return null;
@@ -171,12 +184,14 @@ export default function ProfilePage() {
       list<Experience>("/api/experience"),
       list<Education>("/api/education"),
       list<Language>("/api/languages"),
+      list<Certification>("/api/certifications"),
     ]);
     if (p) setProfile(p);
     setSkills(sk);
     setExperience(ex);
     setEducation(ed);
     setLanguages(la);
+    setCertifications(ce);
   }
 
   /** Show the server's error (e.g. a validation message) for a failed save. */
@@ -208,6 +223,7 @@ export default function ProfilePage() {
         if (data.summary.skillsSkipped > 0) parts.push(`${data.summary.skillsSkipped} skills already existed`);
         if (data.summary.experienceAdded > 0) parts.push(`${data.summary.experienceAdded} experiences added`);
         if (data.summary.educationAdded > 0) parts.push(`${data.summary.educationAdded} education entries added`);
+        if (data.summary.certificationsAdded > 0) parts.push(`${data.summary.certificationsAdded} certifications added`);
         if (data.summary.languagesAdded > 0) parts.push(`${data.summary.languagesAdded} languages added`);
         setMessage(`Resume imported: ${parts.join(", ")}`);
         window.dispatchEvent(new Event("credits-updated"));
@@ -380,6 +396,25 @@ export default function ProfilePage() {
     setTimeout(() => eduFormRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 100);
   }
 
+  async function addCertification() {
+    if (!newCert.name.trim()) return;
+    const res = await fetch("/api/certifications", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(newCert),
+    });
+    if (!res.ok) return showSaveError(res, "Could not add certification");
+    setNewCert(EMPTY_CERT);
+    const cRes = await fetch("/api/certifications");
+    if (cRes.ok) setCertifications(await cRes.json());
+  }
+
+  async function deleteCertification(id: number) {
+    const res = await fetch(`/api/certifications/${id}`, { method: "DELETE" });
+    if (!res.ok) return showSaveError(res, "Could not delete certification");
+    setCertifications((prev) => prev.filter((c) => c.id !== id));
+  }
+
   async function addLanguage() {
     if (!newLanguage.name.trim()) return;
     const res = await fetch("/api/languages", {
@@ -495,6 +530,10 @@ export default function ProfilePage() {
               <label className="text-sm font-medium">GitHub URL</label>
               <Input value={profile.githubUrl || ""} onChange={(e) => setProfile({ ...profile, githubUrl: e.target.value })} />
             </div>
+            <div>
+              <label className="text-sm font-medium">Portfolio URL</label>
+              <Input value={profile.portfolioUrl || ""} onChange={(e) => setProfile({ ...profile, portfolioUrl: e.target.value })} />
+            </div>
           </div>
           <div>
             <label className="text-sm font-medium">Preferred Work Type</label>
@@ -516,6 +555,17 @@ export default function ProfilePage() {
               value={profile.professionalSummary || ""}
               onChange={(e) => setProfile({ ...profile, professionalSummary: e.target.value })}
             />
+          </div>
+          <div>
+            <label className="text-sm font-medium">Writing Sample (optional)</label>
+            <Textarea
+              rows={4}
+              maxLength={5000}
+              value={profile.writingSample || ""}
+              onChange={(e) => setProfile({ ...profile, writingSample: e.target.value })}
+              placeholder="Paste a few paragraphs you wrote yourself, such as an email or an old cover letter"
+            />
+            <p className="text-xs text-muted-foreground mt-1">Cover letters will follow your tone and vocabulary.</p>
           </div>
           <Button onClick={saveProfile} disabled={saving}>
             <Save className="h-4 w-4 mr-2" />
@@ -794,6 +844,50 @@ export default function ProfilePage() {
               {edu.description && <p className="text-sm mt-1 text-muted-foreground">{edu.description}</p>}
             </div>
           ))}
+        </CardContent>
+      </Card>
+
+      {/* Certifications */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Certifications</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {certifications.map((cert) => (
+            <div key={cert.id} className="border rounded-lg p-3 flex items-start justify-between">
+              <div>
+                <p className="font-medium text-sm">{cert.name}</p>
+                <p className="text-xs text-muted-foreground">
+                  {[cert.issuingOrg, formatDateDisplay(cert.issueDate), cert.expiryDate && `expires ${formatDateDisplay(cert.expiryDate)}`].filter(Boolean).join(" | ")}
+                </p>
+              </div>
+              <Button variant="ghost" size="icon" aria-label={`Delete ${cert.name}`} onClick={() => deleteCertification(cert.id)}>
+                <Trash2 className="h-4 w-4 text-destructive" />
+              </Button>
+            </div>
+          ))}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="text-sm font-medium">Name</label>
+              <Input value={newCert.name} onChange={(e) => setNewCert({ ...newCert, name: e.target.value })} placeholder="e.g. AWS Solutions Architect" />
+            </div>
+            <div>
+              <label className="text-sm font-medium">Issued by</label>
+              <Input value={newCert.issuingOrg} onChange={(e) => setNewCert({ ...newCert, issuingOrg: e.target.value })} />
+            </div>
+            <div>
+              <label className="text-sm font-medium">Issue Date</label>
+              <Input type="date" value={newCert.issueDate} onChange={(e) => setNewCert({ ...newCert, issueDate: e.target.value })} />
+            </div>
+            <div>
+              <label className="text-sm font-medium">Expiry Date</label>
+              <Input type="date" value={newCert.expiryDate} onChange={(e) => setNewCert({ ...newCert, expiryDate: e.target.value })} />
+            </div>
+          </div>
+          <Button onClick={addCertification} disabled={!newCert.name.trim()}>
+            <Plus className="h-4 w-4 mr-1" />
+            Add Certification
+          </Button>
         </CardContent>
       </Card>
 

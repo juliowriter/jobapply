@@ -3,7 +3,7 @@ import fs from "fs";
 import path from "path";
 import { requireAuth } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { generatedDocuments, applications } from "@/lib/schema";
+import { generatedDocuments, applications, jobListings, users } from "@/lib/schema";
 import { eq, and } from "drizzle-orm";
 import { buildSafeDocumentHtml, documentHtmlToText, type DocType } from "@/lib/document-html";
 import { withBrowser } from "@/lib/browser";
@@ -18,9 +18,13 @@ async function getOwnedDoc(docId: number, userId: number) {
       docType: generatedDocuments.docType,
       contentHtml: generatedDocuments.contentHtml,
       pdfPath: generatedDocuments.pdfPath,
+      jobTitle: jobListings.title,
+      userName: users.name,
     })
     .from(generatedDocuments)
     .innerJoin(applications, eq(generatedDocuments.applicationId, applications.id))
+    .innerJoin(jobListings, eq(applications.jobListingId, jobListings.id))
+    .innerJoin(users, eq(applications.userId, users.id))
     .where(and(eq(generatedDocuments.id, docId), eq(applications.userId, userId)))
     .limit(1);
   return doc || null;
@@ -44,7 +48,11 @@ export async function GET(req: NextRequest, props: { params: Promise<{ id: strin
     return NextResponse.json({ error: "PDF not found" }, { status: 404 });
   }
 
-  const downloadName = `${doc.docType === "resume" ? "resume" : "cover-letter"}-${doc.id}.pdf`;
+  // Recruiters see this name: "Ana-Silva-Data-Engineer.pdf"
+  const slug = (text: string, max: number) =>
+    text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9]+/g, "-").slice(0, max).replace(/^-+|-+$/g, "");
+  const downloadName = [slug(doc.userName, 60), slug(doc.jobTitle, 60), doc.docType === "resume" ? "" : "Cover-Letter"]
+    .filter(Boolean).join("-") + ".pdf";
   return new NextResponse(new Uint8Array(file), {
     headers: {
       "Content-Type": "application/pdf",
@@ -84,7 +92,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   }
 
   try {
-    const fullHtml = buildSafeDocumentHtml(html, docType);
+    const fullHtml = buildSafeDocumentHtml(html, docType, `${doc.userName} - ${doc.jobTitle}${docType === "resume" ? "" : " - Cover Letter"}`);
     const filename = await generatePdf(fullHtml, doc.id, docType);
 
     await db

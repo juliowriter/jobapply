@@ -15,6 +15,7 @@ const DEFAULT_COSTS: Record<string, number> = {
   job_search: 5,
   resume_import: 3,
   url_import: 2,
+  improve_document: 2,
 };
 
 const DEFAULT_TIERS = [

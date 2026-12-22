@@ -6,6 +6,8 @@ import { eq, and } from "drizzle-orm";
 import { buildSafeDocumentHtml, documentHtmlToText, type DocType } from "@/lib/document-html";
 import { pdfDownloadUrl, deletePdfFile } from "@/lib/pdf-storage";
 import { parseId } from "@/lib/validate";
+import { parseJson } from "@/lib/json-parse";
+import { buildMatchReport } from "@/lib/document-check";
 
 async function getOwnedDocument(docId: number, userId: number) {
   if (!docId) return null; // invalid id param → 404
@@ -17,6 +19,7 @@ async function getOwnedDocument(docId: number, userId: number) {
       contentHtml: generatedDocuments.contentHtml,
       contentText: generatedDocuments.contentText,
       pdfPath: generatedDocuments.pdfPath,
+      matchReport: generatedDocuments.matchReport,
       version: generatedDocuments.version,
       isActive: generatedDocuments.isActive,
       createdAt: generatedDocuments.createdAt,
@@ -29,6 +32,12 @@ async function getOwnedDocument(docId: number, userId: number) {
     .where(and(eq(generatedDocuments.id, docId), eq(applications.userId, userId)))
     .limit(1);
   return doc || null;
+}
+
+/** Computed on read, so it follows the user's edits. Only resumes are keyword-matched. */
+function matchReportFor(docType: string, stored: unknown, html: string) {
+  const { keywords } = parseJson<{ keywords: string[] }>(stored, { keywords: [] });
+  return docType === "resume" && keywords.length > 0 ? buildMatchReport(documentHtmlToText(html), keywords) : null;
 }
 
 export async function GET(req: NextRequest, props: { params: Promise<{ id: string }> }) {
@@ -45,6 +54,7 @@ export async function GET(req: NextRequest, props: { params: Promise<{ id: strin
     ...doc,
     contentHtml: buildSafeDocumentHtml(doc.contentHtml, doc.docType as DocType),
     pdfPath: pdfDownloadUrl(doc.id, doc.pdfPath),
+    matchReport: matchReportFor(doc.docType, doc.matchReport, doc.contentHtml),
   });
 }
 
@@ -82,7 +92,7 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
     .where(eq(generatedDocuments.id, doc.id));
   deletePdfFile(doc.pdfPath);
 
-  return NextResponse.json({ success: true });
+  return NextResponse.json({ success: true, matchReport: matchReportFor(doc.docType, doc.matchReport, contentHtml) });
 }
 
 export async function DELETE(req: NextRequest, props: { params: Promise<{ id: string }> }) {

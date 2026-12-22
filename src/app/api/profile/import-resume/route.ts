@@ -4,10 +4,9 @@ import { db } from "@/lib/db";
 import { users } from "@/lib/schema";
 import { and, eq, isNull } from "drizzle-orm";
 import { checkCredits, deductCredits, addCredits, getCreditCost } from "@/lib/credits";
-import { extractProfileFromText, saveExtractedData } from "@/services/profile-import";
+import { extractProfileFromPdf, saveExtractedData } from "@/services/profile-import";
 import { checkProfileSimilarity } from "@/lib/profile-similarity";
-import { PDFParse } from "pdf-parse";
-import { fixPdfText } from "@/lib/pdf-text-fix";
+import { AIOutputError } from "@/lib/ai";
 
 export async function POST(req: NextRequest) {
   const auth = await requireAuth(req);
@@ -79,25 +78,10 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // 3. Extract text from PDF
     const buffer = Buffer.from(await file.arrayBuffer());
-    const parser = new PDFParse({ data: new Uint8Array(buffer) });
-    let textResult;
-    try {
-      textResult = await parser.getText();
-    } finally {
-      await parser.destroy().catch(() => {});
-    }
-    const resumeText = fixPdfText(textResult.text);
+    if (!buffer.subarray(0, 1024).includes("%PDF-")) throw new AIOutputError("This file is not a valid PDF.");
+    const extracted = await extractProfileFromPdf(buffer);
 
-    if (!resumeText || resumeText.trim().length < 50) {
-      throw new Error("Could not extract sufficient text from PDF. The file may be image-based or corrupted.");
-    }
-
-    // 4. Send to OpenAI for structured extraction
-    const extracted = await extractProfileFromText(resumeText);
-
-    // 5. Save to database
     const summary = await saveExtractedData(auth.userId, extracted);
 
     // Run profile similarity check in background
@@ -120,7 +104,7 @@ export async function POST(req: NextRequest) {
       await db.update(users).set({ freeResumeImportUsedAt: null }).where(eq(users.id, auth.userId)).catch(() => {});
     }
     return NextResponse.json(
-      { error: "Resume import failed. Please try again or use a different file." + (creditsDeducted ? " Your credits have been refunded." : "") },
+      { error: (err instanceof AIOutputError ? err.message : "Resume import failed. Please try again or use a different file.") + (creditsDeducted ? " Your credits have been refunded." : "") },
       { status: 500 }
     );
   }

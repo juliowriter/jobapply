@@ -28,6 +28,7 @@ export const users = mysqlTable("users", {
   githubUrl: varchar("github_url", { length: 500 }),
   portfolioUrl: varchar("portfolio_url", { length: 500 }),
   professionalSummary: text("professional_summary"),
+  writingSample: text("writing_sample"),
   currentTitle: varchar("current_title", { length: 200 }),
   yearsExperience: int("years_experience"),
   willingToRelocate: boolean("willing_to_relocate").notNull().default(true),
@@ -228,6 +229,7 @@ export const generatedDocuments = mysqlTable("generated_documents", {
   docType: mysqlEnum("doc_type", ["resume", "cover_letter", "interview_prep"]).notNull(),
   contentHtml: mediumtext("content_html").notNull(),
   contentText: mediumtext("content_text"),
+  matchReport: json("match_report"),
   pdfPath: varchar("pdf_path", { length: 500 }),
   promptUsed: text("prompt_used"),
   modelUsed: varchar("model_used", { length: 100 }),
@@ -237,6 +239,15 @@ export const generatedDocuments = mysqlTable("generated_documents", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (table) => ({
   appIdx: index("idx_docs_app").on(table.applicationId, table.docType),
+}));
+
+/** Search results shared by all users, so repeated queries don't spend API quota */
+export const sourceCache = mysqlTable("source_cache", {
+  cacheKey: varchar("cache_key", { length: 64 }).primaryKey(),
+  payload: mediumtext("payload").notNull(),
+  expiresAt: timestamp("expires_at").notNull(),
+}, (table) => ({
+  expiresIdx: index("idx_source_cache_expires").on(table.expiresAt),
 }));
 
 export const sourceCredentials = mysqlTable("source_credentials", {

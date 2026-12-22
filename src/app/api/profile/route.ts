@@ -21,6 +21,7 @@ const UpdateProfileSchema = z.object({
   githubUrl: zNullableText(500),
   portfolioUrl: zNullableText(500),
   professionalSummary: z.string().max(20000).nullable().optional(),
+  writingSample: z.string().max(5000).nullable().optional(),
   currentTitle: zNullableText(200),
   yearsExperience: z
     .union([z.literal("").transform(() => null), z.null(), z.coerce.number().int().min(0).max(80)])
@@ -44,6 +45,7 @@ export async function GET(req: NextRequest) {
       githubUrl: users.githubUrl,
       portfolioUrl: users.portfolioUrl,
       professionalSummary: users.professionalSummary,
+      writingSample: users.writingSample,
       currentTitle: users.currentTitle,
       yearsExperience: users.yearsExperience,
       willingToRelocate: users.willingToRelocate,

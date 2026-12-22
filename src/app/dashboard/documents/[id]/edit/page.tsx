@@ -4,7 +4,11 @@ import { useEffect, useState, useRef, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { ArrowLeft, Save, FileDown, Loader2 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Textarea } from "@/components/ui/textarea";
+import { ApiError, apiFetch, errorMessage } from "@/lib/api-client";
+import { useCreditRates } from "@/hooks/use-credit-rates";
+import { ArrowLeft, Save, FileDown, Loader2, Sparkles } from "lucide-react";
 
 interface DocumentData {
   id: number;
@@ -14,6 +18,7 @@ interface DocumentData {
   jobTitle: string;
   company: string;
   pdfPath: string | null;
+  matchReport: { matched: string[]; missing: string[] } | null;
 }
 
 export default function DocumentEditPage() {
@@ -25,6 +30,9 @@ export default function DocumentEditPage() {
   const [generatingPdf, setGeneratingPdf] = useState(false);
   const [message, setMessage] = useState("");
   const [hasChanges, setHasChanges] = useState(false);
+  const [instruction, setInstruction] = useState("");
+  const [improving, setImproving] = useState(false);
+  const { getRateCredits } = useCreditRates();
 
   useEffect(() => {
     fetchDocument();
@@ -69,7 +77,9 @@ export default function DocumentEditPage() {
     });
 
     if (res.ok) {
-      setDoc({ ...doc, contentHtml });
+      const data = await res.json();
+      // Saving removes the outdated PDF
+      setDoc({ ...doc, contentHtml, pdfPath: null, matchReport: data.matchReport });
       setHasChanges(false);
       setMessage("Draft saved");
       setTimeout(() => setMessage(""), 3000);
@@ -77,6 +87,27 @@ export default function DocumentEditPage() {
       setMessage("Failed to save");
     }
     setSaving(false);
+  }
+
+  async function improve() {
+    if (!doc) return;
+    setImproving(true);
+    setMessage("");
+    try {
+      const data = await apiFetch<{ id: number }>(`/api/documents/${doc.id}/improve`, {
+        method: "POST",
+        body: JSON.stringify({ instruction, contentHtml: getEditorHtml() }),
+      });
+      window.dispatchEvent(new Event("credits-updated"));
+      setInstruction("");
+      setHasChanges(false);
+      router.replace(`/dashboard/documents/${data.id}/edit`);
+    } catch (err) {
+      setMessage(err instanceof ApiError && err.status === 402
+        ? `${err.message}. You can buy credits on the Credits page.`
+        : errorMessage(err));
+    }
+    setImproving(false);
   }
 
   async function createPdf() {
@@ -175,18 +206,63 @@ export default function DocumentEditPage() {
         <div className="p-3 rounded-md bg-muted text-sm">{message}</div>
       )}
 
+      {/* Improve with AI */}
+      <Card className="p-4 space-y-2">
+        <label htmlFor="improve" className="text-sm font-medium">Improve with AI</label>
+        <Textarea
+          id="improve"
+          rows={2}
+          maxLength={2000}
+          value={instruction}
+          onChange={(e) => setInstruction(e.target.value)}
+          disabled={improving}
+          placeholder="What should change? E.g. 'Shorten the summary', 'Put my AWS work first', 'Make the tone less formal'"
+        />
+        <div className="flex flex-wrap items-center gap-3">
+          <Button size="sm" onClick={improve} disabled={improving || instruction.trim().length < 3}>
+            {improving ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Sparkles className="h-4 w-4 mr-1" />}
+            {improving ? "Working..." : `Apply (${getRateCredits("improve_document")} cr)`}
+          </Button>
+          <p className="text-xs text-muted-foreground">Uses the text below, including your edits, and saves a new version.</p>
+        </div>
+      </Card>
+
+      {doc.matchReport && (
+        <Card className="p-4 space-y-3">
+          <p className="text-sm font-medium">
+            Job keywords: {doc.matchReport.matched.length} of {doc.matchReport.matched.length + doc.matchReport.missing.length} in your resume
+          </p>
+          {doc.matchReport.matched.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {doc.matchReport.matched.map((k) => <Badge key={k} variant="success">{k}</Badge>)}
+            </div>
+          )}
+          {doc.matchReport.missing.length > 0 && (
+            <>
+              <div className="flex flex-wrap gap-1">
+                {doc.matchReport.missing.map((k) => <Badge key={k} variant="outline">{k}</Badge>)}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                The outlined terms are in the job posting but not in your resume. We never add skills you did not list.
+                If one is true for you, add it to your profile and generate again, or type it in below. Updates when you save.
+              </p>
+            </>
+          )}
+        </Card>
+      )}
+
       {/* Editor */}
       <Card className="overflow-hidden">
         <div
           ref={editorRef}
-          contentEditable
+          contentEditable={!improving}
           suppressContentEditableWarning
           onInput={handleInput}
           className={doc.docType === "resume" ? "doc-editor doc-editor--resume p-6 md:p-10 min-h-[600px] focus:outline-none" : "doc-editor doc-editor--cover p-6 md:p-10 min-h-[600px] focus:outline-none"}
           style={{
             fontFamily: "Arial, Helvetica, sans-serif",
             fontSize: doc.docType === "resume" ? "10pt" : "11pt",
-            lineHeight: doc.docType === "resume" ? "1.3" : "1.6",
+            lineHeight: doc.docType === "resume" ? "1.3" : "1.4",
             color: "#1a1a1a",
             maxWidth: doc.docType === "resume" ? "7.4in" : "6.5in",
             margin: "0 auto",
@@ -207,15 +283,15 @@ export default function DocumentEditPage() {
         .doc-editor--resume h3 + p { font-size: 9.5pt; color: #444; margin: 0 0 3pt 0; }
         .doc-editor--resume p { margin: 0 0 4pt 0; }
         .doc-editor--resume p[style*="text-align:center"] { font-size: 10pt; color: #333; margin: 4pt 0 6pt 0; font-weight: 600; }
-        .doc-editor--resume ul { margin: 1pt 0 6pt 0; padding-left: 16pt; }
+        .doc-editor--resume ul { margin: 1pt 0 6pt 0; padding-left: 16pt; list-style: disc; }
         .doc-editor--resume li { margin-bottom: 2pt; }
         .doc-editor--resume hr { border: none; border-top: 0.5pt solid #ccc; margin: 6pt 0; }
         .doc-editor--resume strong { font-weight: 700; }
         .doc-editor--resume a { color: inherit; text-decoration: underline; }
 
-        /* Cover letter — unchanged. */
+        /* Cover letter: must mirror COVER_LETTER_CSS in src/lib/document-html.ts. */
         .doc-editor--cover h1 { font-size: 14pt; margin: 0 0 12pt 0; font-weight: bold; }
-        .doc-editor--cover p { margin: 0 0 12pt 0; }
+        .doc-editor--cover p { margin: 0 0 10pt 0; }
         .doc-editor--cover strong { font-weight: 600; }
       `}</style>
     </div>

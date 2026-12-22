@@ -23,14 +23,19 @@ const NAMED_ENTITIES: Record<string, string> = {
   "&reg;": "\u00AE",
 };
 
+/** Invalid code points in scraped HTML would make fromCodePoint throw */
+function fromCode(code: number): string {
+  return code <= 0x10ffff ? String.fromCodePoint(code) : "";
+}
+
 export function decodeHtmlEntities(text: string): string {
   if (!text) return text;
 
   return text
     // Hex entities: &#x2F; &#x27; etc.
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => fromCode(parseInt(hex, 16)))
     // Decimal entities: &#47; &#39; etc.
-    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)))
+    .replace(/&#(\d+);/g, (_, dec) => fromCode(parseInt(dec, 10)))
     // Named entities
     .replace(/&[a-zA-Z]+;/g, (entity) => NAMED_ENTITIES[entity.toLowerCase()] ?? entity);
 }
