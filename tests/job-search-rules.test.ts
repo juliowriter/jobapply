@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { locationMatches, matchesSearchPreferences } from "@/services/job-search/location-filter";
 import { isBelowMinSalary, jobContentKey } from "@/services/job-search/job-rules";
 import {
-  onlyOnExcludedSites, planQueries, mapEmploymentType, extractSeniority, detectWorkType, MAX_REQUESTS_PER_SEARCH,
+  getBestApplyLink, onlyOnExcludedSites, planQueries, mapEmploymentType, extractSeniority, detectWorkType, MAX_REQUESTS_PER_SEARCH,
 } from "@/services/job-search/sources/jsearch";
 
 describe("locationMatches", () => {
@@ -79,6 +79,25 @@ describe("JSearch", () => {
     expect(onlyOnExcludedSites({ job_publisher: "Jooble", apply_options: [{ publisher: "BeBee" }] })).toBe(true);
     expect(onlyOnExcludedSites({ job_publisher: "Jooble", apply_options: [{ publisher: "LinkedIn" }] })).toBe(false);
     expect(onlyOnExcludedSites({})).toBe(false);
+  });
+  it("drops HireLane and throwaway sites on free hosting", () => {
+    const at = (job_publisher: string, job_apply_link?: unknown, apply_options?: unknown) =>
+      onlyOnExcludedSites({ job_publisher, job_apply_link, apply_options });
+    const blog = "https://dailyjobs.30n.lovestoblog.com/job/x/";
+    expect(at("HireLane", "https://hirelane.example/job")).toBe(true);
+    expect(at("New Name", blog, [{ publisher: "New Name", apply_link: blog }])).toBe(true);
+    expect(at("HireLane", blog, [{ publisher: "LinkedIn", apply_link: "https://www.linkedin.com/jobs/1" }])).toBe(false);
+    expect(at("Acme", "https://notkesug.com/job")).toBe(false);
+    expect(at("Acme", "https://acme.com/?ref=kesug.com")).toBe(false);
+    expect(at("Acme", "not a link")).toBe(false);
+    expect(at("Acme", null, [null])).toBe(false);
+  });
+  it("never links to a blocked site when another one has the job", () => {
+    const blog = "https://dailyjobs.30n.lovestoblog.com/job/x/";
+    const link = (apply_options: unknown) => getBestApplyLink({ job_publisher: "HireLane", job_apply_link: blog, apply_options });
+    expect(link([{ publisher: "HireLane", apply_link: blog }, { publisher: "Acme Careers", apply_link: "https://acme.com/1" }])).toBe("https://acme.com/1");
+    expect(link([{ publisher: "Acme", apply_link: "https://acme.com/1" }, { publisher: "LinkedIn", apply_link: "https://www.linkedin.com/jobs/1" }])).toBe("https://www.linkedin.com/jobs/1");
+    expect(getBestApplyLink({ job_publisher: "Acme", job_apply_link: "https://acme.com/2", apply_options: [{ publisher: "Dice", apply_link: "https://dice.com/2" }] })).toBe("https://acme.com/2");
   });
   it("reaches every title over successive days", () => {
     const seen = new Set<string>();

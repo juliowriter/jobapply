@@ -24,7 +24,7 @@ The free plan allows **200 requests a month for the whole site**, and every page
 
 ### Publisher Filtering
 
-`onlyOnExcludedSites()` drops jobs listed only on low-quality aggregators (`EXCLUDED_PUBLISHERS`). This is done on our side because the API's `exclude_job_publishers` removes results after the request is counted.
+`onlyOnExcludedSites()` drops jobs listed only on low-quality or misleading sites: by name (`EXCLUDED_PUBLISHERS`, includes HireLane) or by link address (`EXCLUDED_HOSTS`: free web hosting used by HireLane, Hiredock, Hireza and Flexionis, which advertise jobs that lead elsewhere or that nobody else lists). A job that another site also lists is kept, and `getBestApplyLink()` then uses the other site's link. This is done on our side because the API's `exclude_job_publishers` removes results after the request is counted.
 
 ### Parsing
 

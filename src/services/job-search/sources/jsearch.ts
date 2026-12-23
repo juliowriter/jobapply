@@ -7,12 +7,17 @@ import { fetchPageContent, cleanLinkedInContent } from "@/lib/fetch-page";
 
 const BASE_URL = "https://jsearch.p.rapidapi.com/search";
 
-// Publishers to exclude via API parameter
+// Low-quality or misleading job sites, matched by name
 const EXCLUDED_PUBLISHERS = [
   "Talent.com", "BeBee", "Jooble", "Ladders", "Adzuna", "Lensa",
   "Learn4Good", "Trabajo.org", "Jobrapido.com", "Snagajob", "Recruit.net",
   "Jobilize", "Salary.com", "Jobgether", "PostJobFree", "Tarta.ai", "JobLeads",
+  "HireLane",
 ].map((p) => p.toLowerCase());
+
+// Free web hosting used by throwaway "job sites" (HireLane, Hiredock, Hireza, Flexionis).
+// Matched by address, because these sites come back under new names.
+const EXCLUDED_HOSTS = ["lovestoblog.com", "kesug.com", "wuaze.com"];
 
 // Preferred publishers for apply links (used in getBestApplyLink)
 const PREFERRED_PUBLISHERS = [
@@ -176,9 +181,22 @@ async function fetchJobs(apiKey: string, { query, remoteOnly }: JSearchQuery): P
  * and it then drops jobs that a good site also lists.
  */
 export function onlyOnExcludedSites(job: Record<string, unknown>): boolean {
-  const options = Array.isArray(job.apply_options) ? (job.apply_options as { publisher?: string }[]) : [];
-  const publishers = [job.job_publisher, ...options.map((o) => o?.publisher)].filter((p): p is string => typeof p === "string");
-  return publishers.length > 0 && publishers.every((p) => EXCLUDED_PUBLISHERS.some((x) => p.toLowerCase().includes(x)));
+  const options = Array.isArray(job.apply_options) ? (job.apply_options as ApplyOption[]) : [];
+  const listings = [{ publisher: job.job_publisher, apply_link: job.job_apply_link }, ...options]
+    .filter((o) => typeof o?.publisher === "string" || typeof o?.apply_link === "string");
+  return listings.length > 0 && listings.every((o) => isExcludedSite(o.publisher, o.apply_link));
+}
+
+interface ApplyOption {
+  publisher?: unknown;
+  apply_link?: unknown;
+}
+
+function isExcludedSite(publisher: unknown, link: unknown): boolean {
+  if (typeof publisher === "string" && EXCLUDED_PUBLISHERS.some((x) => publisher.toLowerCase().includes(x))) return true;
+  if (typeof link !== "string" || !URL.canParse(link)) return false;
+  const host = new URL(link).hostname.toLowerCase();
+  return EXCLUDED_HOSTS.some((x) => host === x || host.endsWith(`.${x}`));
 }
 
 /** Map an API job to our shape, or null when a filter rejects it. */
@@ -252,9 +270,9 @@ async function fetchWithBackoff(url: string, headers: Record<string, string>, ma
 
 /**
  * Find the best apply link from the job's apply_options array,
- * preferring trusted publishers over the default link.
+ * preferring trusted publishers over the default link, and any site over an excluded one.
  */
-function getBestApplyLink(job: Record<string, unknown>): string {
+export function getBestApplyLink(job: Record<string, unknown>): string {
   const defaultLink = (job.job_apply_link || job.job_google_link || "") as string;
   const applyOptions = job.apply_options as Array<{ publisher?: string; apply_link?: string }> | undefined;
 
@@ -270,6 +288,10 @@ function getBestApplyLink(job: Record<string, unknown>): string {
     }
   }
 
+  if (isExcludedSite(job.job_publisher, defaultLink)) {
+    const other = applyOptions.find((o) => o?.apply_link && !isExcludedSite(o.publisher, o.apply_link));
+    if (other?.apply_link) return other.apply_link;
+  }
   return defaultLink;
 }
 
